@@ -1,37 +1,66 @@
 # ════════════════════════════════════════════════════════════════════
-#  فحص الجودة بعد كل رفع — لا ينشر شيئًا
+#  البناء والنشر — المصدر هو الأصل، والمبنيّ أثره
 #  --------------------------------------------------------------------
-#  لماذا تغيّر هذا الملف؟ لأن النشر عبر Actions أضاف طبقة تفشل لأسباب
-#  لا علاقة لها بالأداة (تثبيت اعتماديات، صلاحيات Pages، ذاكرة مؤقتة)،
-#  وكل فشل فيها كان يعني: الموقع لا يتحدّث والسبب غامض.
+#  لماذا تغيّر هذا الملف؟
 #
-#  الترتيب الجديد أبسط وأمتن:
-#    • النشر يتم من الفرع مباشرة (Settings ← Pages ← Deploy from a branch)
-#      لأن المستودع يحتوي أصلًا على الملفات المبنية جاهزة.
-#    • وهذا العامل يبقى للفحص وحده: يشغّل الاختبارات ويتأكد أن الملفات
-#      المبنية مطابقة للمصدر. فشله لا يعطّل الموقع — يخبرك فقط.
-# ════════════════════════════════════════════════════════════════════
-name: فحص الاختبارات
+#  كان الرفع يدويًا: تُرفع ملفات المصدر والملفات المبنية معًا بالسحب
+#  والإفلات. وكل رفعة كانت تستبدل الشجرة لا تدمجها — فحُذف المصدر
+#  تدريجيًا حتى بقي منه أربعة ملفات، والموقع يعمل لأن المبنيّ كامل.
+#  أي أنّ أثر الشيفرة بقي وأصلُها ضاع.
+#
+#  العلاج ليس حذرًا أكبر عند الرفع، بل إزالة الخطوة التي تُخطئ:
+#    • أنت ترفع المصدر وحده. لا تلمس assets إطلاقًا.
+#    • هذا العامل يبني ويُعيد المبنيّ إلى المستودع بنفسه.
+#    • وإن نقص ملف مصدري، يفشل البناء هنا بصوت عالٍ — لا بصمت بعد شهر.
+# ═══════════════════════════════════════════════════════════════════
+name: بناء ونشر
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "migrations/**"]
+    paths-ignore:
+      - "**.md"
+      - "migrations/**"
+      - "assets/**"      # لئلّا تُعيد رفعةُ العامل تشغيلَ نفسها
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write        # يحتاجها ليُعيد المبنيّ إلى الفرع
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      # بلا cache: npm — أكثر أسباب فشل الفحص شيوعًا وأقلّها فائدة هنا
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      # ── الحارس: هل المصدر كامل أصلًا؟ ──
+      # هذا ما كان ينقص. فقدُ ملف مصدري لم يكن يظهر إلا حين يحتاجه
+      # أحد بعد شهور، فنكتشفه متأخّرين. الآن يُكتشف في الدقيقة الأولى.
+      - name: التأكّد أنّ المصدر كامل
+        run: |
+          missing=0
+          for f in src/main.jsx src/Router.jsx src/App.jsx src/version.js \
+                   src/ui/Portal.jsx src/ui/i18n.js src/ui/tokens.js \
+                   src/data/storage.js src/data/portal.js \
+                   src/domain/pricing.js src/domain/catalogue.js \
+                   src/domain/password.js src/domain/backup.js; do
+            [ -f "$f" ] || { echo "::error::ملف مصدري مفقود: $f"; missing=1; }
+          done
+          n=$(find src -name '*.js' -o -name '*.jsx' | wc -l)
+          echo "عدد ملفات المصدر: $n"
+          if [ "$n" -lt 30 ]; then
+            echo "::error::المصدر ناقص — $n ملفًا فقط. رفعةٌ حذفت ملفات؟"
+            missing=1
+          fi
+          [ "$missing" = "0" ] || exit 1
 
       - name: تثبيت الاعتماديات
         run: npm install --no-audit --no-fund
@@ -39,14 +68,22 @@ jobs:
       - name: تشغيل كل الاختبارات
         run: npm run test:all
 
-      - name: التأكد أن الملفات المبنية مطابقة للمصدر
-        # لو نسيت رفع assets بعد تعديل src، يظهر هنا بدل أن يظهر
-        # كـ«رفعت ولم يتغيّر شيء» بعد يومين
+      - name: البناء من المصدر
         run: |
-          cp assets/main.js /tmp/main_before.js
+          rm -rf assets          # لئلّا تتراكم شظايا بناءٍ قديم
           npm run build
-          if ! cmp -s /tmp/main_before.js assets/main.js; then
-            echo "::warning::الملفات المبنية في المستودع أقدم من المصدر — أعد رفع مجلد assets"
+
+      # ── إعادة المبنيّ إلى المستودع، إن تغيّر ──
+      # GitHub Pages ينشر من الفرع مباشرة، فالمبنيّ يجب أن يكون فيه.
+      - name: نشر الملفات المبنية
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A assets styles.css
+          if git diff --cached --quiet; then
+            echo "لا جديد — المبنيّ مطابق للمصدر بالفعل ✅"
           else
-            echo "الملفات المبنية مطابقة للمصدر ✅"
+            git commit -m "بناء تلقائي من المصدر [skip ci]"
+            git push
+            echo "رُفع المبنيّ الجديد ✅"
           fi
