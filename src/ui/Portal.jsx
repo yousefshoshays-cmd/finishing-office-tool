@@ -2,7 +2,8 @@ import React, { useState, useEffect } from "react";
 import { INK, PAPER, MUTED, LINE, STONE, SAGE, COPPER, DANGER, PHASE_COLORS, PHASE_SHORT, PHASES, STAGE_COLORS } from "./tokens.js";
 import { Eyebrow, Rule, Meta, MetaGrid, SectionHead, LangToggle } from "./editorial.jsx";
 import { t, useLang, applyDocumentLang, currency } from "./i18n.js";
-import { portalLogin, portalBrand, changePortalPassword } from "../data/portal.js";
+import { portalLogin, portalBrand, changePortalPassword, setPortalStyle } from "../data/portal.js";
+import StyleChoice from "./StyleChoice.jsx";
 import { fmt, DEFAULT_SETTINGS } from "../domain/catalogue.js";
 import { calcByPhase, migrateClient } from "../domain/pricing.js";
 import { phasePaymentPlan } from "../domain/finance.js";
@@ -45,7 +46,11 @@ function LoginScreen({ onDone, kindHint = "client" }) {
       const s = await portalLogin(u.trim(), p.trim());
       /*  الاسم يُحفظ مع الجلسة لا ليُعرض، بل ليكفي صاحبَ الحساب كتابةَ
           كلمتَي السر وحدهما عند التغيير. كلمة السر نفسها لا تُحفظ.  */
-      onDone({ ...s, username: u.trim().toUpperCase() });
+      /*  كلمة السر تُحفظ في الذاكرة للجلسة وحدها — لا localStorage ولا
+          كوكي. والسبب أن البوابة بلا حالة على الخادم: كل إجراء يُعيد
+          التوثيق بنفسه، فيلزمه ما وثّق به الدخول. وبانتهاء التبويب
+          تذهب معه، وهذا أضيق من جلسة محفوظة تبقى بعد الإغلاق.  */
+      onDone({ ...s, username: u.trim().toUpperCase(), password: p });
     }
     catch (ex) { setErr(ex.message); }
     setBusy(false);
@@ -146,8 +151,22 @@ function Lightbox({ url, onClose }) {
 export function ClientView({ session }) {
   useLang();
   const [zoom, setZoom] = useState("");
+  const [choice, setChoice] = useState(null);     // آخر اختيار حُفظ في هذه الجلسة
+  const [styleBusy, setStyleBusy] = useState(false);
+  const [styleErr, setStyleErr] = useState("");
   const raw = session.payload?.client || session.payload || {};
   const client = migrateClient(raw);
+
+  /*  ما حُفظ الآن يسبق ما جاء مع الدخول: الحمولة لقطةٌ وقت تسجيل
+      الدخول، فلو عُرضت بعد الحفظ لبدا للعميل أن اختياره لم يُسجَّل.  */
+  const liveChoice = choice || client.designChoice || null;
+
+  const chooseStyle = async (styleId, note) => {
+    setStyleBusy(true); setStyleErr("");
+    try { setChoice(await setPortalStyle(session.username, session.password, styleId, note)); }
+    catch (e) { setStyleErr(e && e.message || t("تعذّر حفظ الاختيار")); }
+    finally { setStyleBusy(false); }
+  };
   const settings = { ...DEFAULT_SETTINGS, ...(session.payload?.settings || {}) };
   const byPhase = calcByPhase(client, settings);
   const plan = phasePaymentPlan(client, settings, byPhase);
@@ -238,6 +257,10 @@ export function ClientView({ session }) {
             </div>
           </div>
         )}
+
+        {/* ══ طراز التصميم: اختيارٌ يُوثَّق بتاريخه بدل واتساب ══ */}
+        <StyleChoice choice={liveChoice} locked={!!client.contract}
+                     onChoose={chooseStyle} busy={styleBusy} error={styleErr} />
 
         {/* ══ المعرض: الحمولة العاطفية — أن يرى مشروعه يكبر ══ */}
         {rest.length > 0 && (
