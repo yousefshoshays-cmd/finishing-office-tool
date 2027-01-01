@@ -5,7 +5,7 @@ import { t, useLang, applyDocumentLang, currency } from "./i18n.js";
 import { portalLogin, portalBrand, changePortalPassword, setPortalStyle } from "../data/portal.js";
 import StyleChoice from "./StyleChoice.jsx";
 import { fmt, DEFAULT_SETTINGS } from "../domain/catalogue.js";
-import { calcByPhase, migrateClient } from "../domain/pricing.js";
+import { calcByPhase, migrateClient, effectiveByPhase} from "../domain/pricing.js";
 import { phasePaymentPlan } from "../domain/finance.js";
 import { passwordCheck, showShort, showMismatch, MIN_PASSWORD } from "../domain/password.js";
 
@@ -168,7 +168,7 @@ export function ClientView({ session }) {
     finally { setStyleBusy(false); }
   };
   const settings = { ...DEFAULT_SETTINGS, ...(session.payload?.settings || {}) };
-  const byPhase = calcByPhase(client, settings);
+  const byPhase = effectiveByPhase(client, settings);
   const plan = phasePaymentPlan(client, settings, byPhase);
 
   const gallery = (client.gallery || []).filter(g => g && (g.url || g.path));
@@ -276,14 +276,27 @@ export function ClientView({ session }) {
           </section>
         )}
 
-        {/* ══ مالُه هو، بعينه هو — بلا رقم داخليّ واحد للمكتب ══ */}
-        <MetaGrid cols={4} style={{ columnGap: 20, marginBottom: 34 }} items={[
-          { label: "قيمة العقد", value: `${fmt(plan.contractTotal)} ${currency()}` },
-          { label: "المحصّل", value: `${fmt(plan.collected)} ${currency()}`, color: SAGE },
-          { label: "المتبقي", value: `${fmt(Math.max(0, plan.contractTotal - plan.collected))} ${currency()}` },
-          { label: "المستحق الآن", value: `${fmt(plan.dueNow)} ${currency()}`,
-            color: plan.dueNow > 0.5 ? COPPER : undefined },
-        ]} />
+        {/* ══ مالُه هو، بعينه هو — بلا رقم داخليّ واحد للمكتب ══
+
+             والأرقام لا تظهر قبل التعاقد. كانت تظهر، وكان ما يظهر
+             هو الحساب الحيّ مسمّى «قيمة العقد» — ولا عقد. فيرى
+             العميل رقمًا يتحرّك كلّما عدّل المكتب بندًا، ويفهمه
+             التزامًا. والمكتب يرسل عرضه حين يشاء، بملفّه، لا تسرّبه
+             الشاشة قبل أوانه.  */}
+        {client.contract ? (
+          <MetaGrid cols={4} style={{ columnGap: 20, marginBottom: 34 }} items={[
+            { label: "قيمة العقد", value: `${fmt(plan.contractTotal)} ${currency()}` },
+            { label: "المحصّل", value: `${fmt(plan.collected)} ${currency()}`, color: SAGE },
+            { label: "المتبقي", value: `${fmt(Math.max(0, plan.contractTotal - plan.collected))} ${currency()}` },
+            { label: "المستحق الآن", value: `${fmt(plan.dueNow)} ${currency()}`,
+              color: plan.dueNow > 0.5 ? COPPER : undefined },
+          ]} />
+        ) : (
+          <div style={{ border: `1px solid ${LINE}`, padding: "14px 16px", marginBottom: 34,
+                        fontSize: 13.5, lineHeight: 1.9, color: MUTED }}>
+            {t("لم يُوقَّع عقد بعد — تظهر هنا قيمة العقد والمحصَّل والمستحقّ فور التعاقد.")}
+          </div>
+        )}
 
         {/* ══ المراحل ══ */}
         <section className="reveal" style={{ ...card }}>
@@ -297,7 +310,9 @@ export function ClientView({ session }) {
                     backgroundColor: r.status === "done" ? SAGE : PHASE_COLORS[r.phase] || INK }} />
                   <b style={{ fontSize: 14.5, fontWeight: 500 }}>{t(r.phase)}</b>
                 </span>
-                <span className="num" style={{ fontSize: 13.5 }}>{fmt(r.phaseTotal)} {currency()}</span>
+                {client.contract && (
+                  <span className="num" style={{ fontSize: 13.5 }}>{fmt(r.phaseTotal)} {currency()}</span>
+                )}
               </div>
 
               <div className="metagrid" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))",

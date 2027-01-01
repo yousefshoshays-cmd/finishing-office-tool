@@ -21,7 +21,7 @@ import { COST_KINDS, KIND_COLOR, KIND_LABEL, KIND_SHORT } from "../domain/costin
 import { agreedProfitPct, contractValue, contractorLedger, markPhaseDelivered, newContractor, newExpense, newReceipt, phaseBudget, phasePaymentPlan, plannedVsActual, unmarkPhaseDelivered } from "../domain/finance.js";
 import { can } from "../domain/permissions.js";
 import { DEFAULT_PRICEBOOK, catalogueWithCustom, costAnalysis } from "../domain/pricebook.js";
-import { calcByPhase, resolveItem } from "../domain/pricing.js";
+import { calcByPhase, resolveItem, effectiveByPhase} from "../domain/pricing.js";
 import { currency, t } from "./i18n.js";
 import { BORDER, INK, LIGHT, MUTED, NAVY, PHASES, PHASE_COLORS, PHASE_SHORT, SAGE, TEXT } from "./tokens.js";
 
@@ -30,7 +30,7 @@ import { BORDER, INK, LIGHT, MUTED, NAVY, PHASES, PHASE_COLORS, PHASE_SHORT, SAG
    قبل بدئها وما يُحصَّل بعد تسليمها. الأرقام نفسها الموجودة في ملخص السعر
    — لكن مقسّمة على تسلسل التنفيذ بدل نطاقات العمل. */
 function PhaseBOQ({ client, settings, currentMember, onChange }) {
-  const byPhase = useMemo(() => calcByPhase(client, settings), [client, settings]);
+  const byPhase = useMemo(() => effectiveByPhase(client, settings), [client, settings]);
   const plan = useMemo(() => phasePaymentPlan(client, settings, byPhase), [client, settings, byPhase]);
   const [openPhase, setOpenPhase] = useState(null);
   const mayEditPrice = can(currentMember, "editUnitPrice");
@@ -141,7 +141,7 @@ function PhaseBOQ({ client, settings, currentMember, onChange }) {
    العمود الفقري النقدي للمشروع: ما يجب تحصيله قبل كل مرحلة،
    وما يُستحق بعد تسليمها — ومنع اعتبار مرحلة جاهزة قبل تحصيلها. */
 function PhaseCollection({ client, settings, currentMember, onChange }) {
-  const byPhase = useMemo(() => calcByPhase(client, settings), [client, settings]);
+  const byPhase = useMemo(() => effectiveByPhase(client, settings), [client, settings]);
   const plan = useMemo(() => phasePaymentPlan(client, settings, byPhase), [client, settings, byPhase]);
   const mayCollect = can(currentMember, "editUnitPrice");
 
@@ -658,7 +658,7 @@ function InvoicePhoto({ clientId, expense, onSet }) {
 }
 
 function PhaseSpend({ client, settings, priceBook, onChange }) {
-  const byPhase = useMemo(() => calcByPhase(client, settings), [client, settings]);
+  const byPhase = useMemo(() => effectiveByPhase(client, settings), [client, settings]);
   const bud = useMemo(() => phaseBudget(client, byPhase), [client, byPhase]);
   const analysis = useMemo(() => {
     const list = catalogueWithCustom(priceBook || DEFAULT_PRICEBOOK);
