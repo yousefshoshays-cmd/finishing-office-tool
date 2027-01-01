@@ -42,6 +42,8 @@ import { TEMPLATES, clientFromTemplate } from "./domain/templates.js";
 import { photosAvailable, uploadPhoto, listPhotos, deletePhoto, signedUrls, humanSize, PHOTO_BUCKET, bucketStatus,
          uploadGalleryPhoto, deleteGalleryPhoto, galleryPublicUrl } from "./data/photos.js";
 import { ROLES, ASSIGNABLE_ROLES, PERMISSIONS, can, roleLabel } from "./domain/permissions.js";
+import { backupCheck, BACKUP_MESSAGE, backupDone, readBackupFile, RESTORE_MESSAGE, restoreOutcome } from "./domain/backup.js";
+import { recordCrash, readCrashes, clearCrashes, crashReport, watchGlobalErrors } from "./data/crashlog.js";
 import { passwordCheck, showShort, showMismatch } from "./domain/password.js";
 import {
   ProjectCover, StagePill, SectionHead, Frame, Meta, MetaGrid,
@@ -836,18 +838,28 @@ function AppInner() {
     if (ok) showToast("تم حفظ الإعدادات");
   };
 
+  /*  النسخة الاحتياطية لا تُكتب إلا إن كان فيها ما يُحفظ.
+
+      المكتب لا يفتح الملف ليعدّه — يقرأ رسالة النجاح ويطمئن. فإن كانت
+      الرسالة تُقال بلا شرط، صارت وعدًا لا خبرًا. لذلك نعدّ ما خرج
+      فعلًا، ونرفض الكتابة إن كان صفرًا والمكتب فيه عملاء، ونقول العدد
+      في الرسالة — ليكون ما يراه دليلًا لا ادّعاءً. */
   const exportBackup = async () => {
     await guard(async () => {
-    const entries = await storageGetAllEntries();
-    const payload = { app: "boq_office_db", version: 1, exportedAt: new Date().toISOString(), entries };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `نسخة_احتياطية_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("تم تصدير النسخة الاحتياطية");
+      const entries = await storageGetAllEntries();
+
+      const verdict = backupCheck(entries, clients.length);
+      if (!verdict.ok) throw new Error(BACKUP_MESSAGE[verdict.code]);
+
+      const payload = { app: "boq_office_db", version: 1, exportedAt: new Date().toISOString(), entries };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `نسخة_احتياطية_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(backupDone(verdict));
     }, "تعذّر تصدير النسخة الاحتياطية");
   };
 
@@ -855,10 +867,20 @@ function AppInner() {
     try {
       const text = await file.text();
       const payload = JSON.parse(text);
-      if (!payload || !Array.isArray(payload.entries)) throw new Error("bad file");
-      for (const [key, value] of payload.entries) {
-        await storageSet(key, value);
+
+      /*  يُفحص الملف كاملًا قبل أن نكتب حرفًا — فالكتابة لا تراجُع بعدها. */
+      const file = readBackupFile(payload);
+      if (!file.ok) { showToast(RESTORE_MESSAGE[file.code] || "ملف غير صالح"); return; }
+
+      /*  ونَعُدّ ما كُتب فعلًا. كان يكفي أن تمرّ الحلقة لتظهر رسالة نجاح،
+          ولو فشلت كل كتابة في صمت.  */
+      let written = 0, failed = 0;
+      for (const [key, value] of file.entries) {
+        try { await storageSet(key, value); written++; }
+        catch (e) { failed++; console.error("تعذّرت كتابة", key, e); }
       }
+      const res = restoreOutcome(written, failed, file.projects);
+      if (!res.ok) { showToast(res.text); recordCrash(new Error(res.text), "استيراد نسخة"); }
       // reload from storage
       const settingsVal = await storageGet("settings:global", DEFAULT_SETTINGS);
       setSettings(settingsVal);
@@ -870,7 +892,7 @@ function AppInner() {
       }
       loaded.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
       setClients(loaded);
-      showToast("تم استيراد النسخة الاحتياطية بنجاح");
+      if (res.ok) showToast(res.text);
     } catch (e) {
       console.error(e);
       showToast("تعذّر قراءة ملف النسخة الاحتياطية");
@@ -4288,6 +4310,73 @@ function SystemCheck() {
           </div>
         </div>
       ))}
+
+      <CrashPanel />
+    </div>
+  );
+}
+
+/* ──────────────────── الأعطال المسجّلة ────────────────────
+   العطل يقع عند العميل فيغلق الصفحة ولا يخبرك. وما لا يُعرَف لا
+   يُصلَح. هنا يظهر ما وقع على هذا الجهاز، بنصّ يُنسخ ويُرسَل. */
+function CrashPanel() {
+  const [list, setList] = useState(() => readCrashes());
+  const [copied, setCopied] = useState(false);
+  useLang();
+
+  if (!list.length) {
+    return (
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "9px 0" }}>
+        <span style={{ fontSize: 13 }}>✅</span>
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 500 }}>{t("الأعطال المسجّلة")}</div>
+          <div style={{ fontSize: 11.5, color: MUTED }}>{t("لا أعطال على هذا الجهاز")}</div>
+        </div>
+      </div>
+    );
+  }
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(crashReport(list)); setCopied(true); } catch {}
+  };
+
+  return (
+    <div style={{ padding: "9px 0" }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <span style={{ fontSize: 13 }}>⚠️</span>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 13, fontWeight: 500 }}>
+            {t("الأعطال المسجّلة")} — <b className="num">{list.length}</b>
+          </div>
+          <div style={{ fontSize: 11.5, color: MUTED, lineHeight: 1.85, marginTop: 2 }}>
+            {t("وقعت على هذا الجهاز ولم تُرسَل لأحد. انسخها وأرسلها ليُعرف سببها.")}
+          </div>
+
+          {list.slice(0, 5).map((c, i) => (
+            <div key={i} style={{ marginTop: 8, borderInlineStart: `2px solid ${BORDER}`, paddingInlineStart: 10 }}>
+              <div className="num" style={{ fontSize: 10.5, color: MUTED }}>
+                {c.at.slice(0, 16).replace("T", " ")}
+                {c.count > 1 && ` · ${t("تكرّر")} ${c.count}`}
+                {c.where && ` · ${c.where}`}
+              </div>
+              <div style={{ fontSize: 12, color: DANGER, wordBreak: "break-word" }}>{c.msg}</div>
+            </div>
+          ))}
+
+          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            <button type="button" onClick={copy}
+                    style={{ border: `1px solid ${INK}`, background: "transparent", padding: "6px 14px",
+                             fontSize: 11.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
+              {copied ? t("نُسخت") : t("نسخ التقرير")}
+            </button>
+            <button type="button" onClick={() => { clearCrashes(); setList([]); }}
+                    style={{ border: `1px solid ${BORDER}`, background: "transparent", padding: "6px 14px",
+                             fontSize: 11.5, color: MUTED, cursor: "pointer", fontFamily: "inherit" }}>
+              {t("مسح السجل")}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -4820,6 +4909,9 @@ class ErrorBoundary extends React.Component {
   }
   componentDidCatch(error, info) {
     console.error("App crashed:", error, info);
+    /*  يُسجَّل على الجهاز ليظهر في «حالة النظام» — فالسجل الذي
+        لا يراه أحد لا يُصلِح شيئًا.  */
+    recordCrash(error, this.props.where || "أداة المكتب");
   }
   render() {
     if (this.state.error) {

@@ -14,6 +14,7 @@ import * as imp from "../src/domain/importSchedule.js";
 import * as led from "../src/export/ledger.js";
 import * as ct from "../src/domain/costing.js";
 import * as RS from "../src/domain/resources.js";
+import { backupCheck, BACKUP_MESSAGE, backupDone, readBackupFile, RESTORE_MESSAGE, restoreOutcome } from "../src/domain/backup.js";
 import { seedLibrary, seedRecipes, SEED_RECIPES } from "../src/domain/resourceSeed.js";
 
 let pass = 0, fail = 0;
@@ -900,6 +901,90 @@ console.log("\n── دفتر المقاولين ──");
   const gone = cb.removeContractor(book, key);
   ok(!gone.items[key], "الحذف من الدفتر يعمل");
   ok(cb.directory(gone, [A, B]).length === 1, "وبعد الحذف يبقى ظاهرًا من واقع مشاريعه");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   النسخة الاحتياطية لا تكذب
+   ----------------------------------------------------------------------
+   كانت قراءة الخادم تبتلع الخطأ وتعيد صفرًا، فيُكتب ملف فارغ مع رسالة
+   نجاح. ومن معه ملف فارغ يطمئنّ ولا يحتاط — وهذا أسوأ من لا نسخة.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── النسخة الاحتياطية ──");
+  const rows = [["client:c1", {}], ["client:c2", {}], ["settings:global", {}]];
+
+  ok(backupCheck(rows, 2).ok, "نسخة فيها مشاريع تُقبل");
+  ok(backupCheck(rows, 2).projects === 2, "ويُعدّ المشاريع لا السجلات");
+  ok(backupCheck(rows, 2).records === 3, "ويُعدّ السجلات كلها");
+
+  /*  العطل الحقيقي: الشاشة فيها عملاء والقراءة رجعت فارغة  */
+  const empty = backupCheck([], 6);
+  ok(!empty.ok && empty.code === "emptyButHasClients",
+     "قراءة فارغة ومكتب فيه عملاء = رفض، لا ملف");
+  ok(BACKUP_MESSAGE[empty.code].includes("لم يُكتب ملف"),
+     "والرسالة تقول صراحةً إنه لم يُكتب ملف");
+
+  /*  وفارغة ومكتب فارغ ليست عطلًا — بل لا شيء بعد  */
+  ok(backupCheck([], 0).code === "nothingYet", "مكتب جديد: لا عطل بل لا بيانات");
+
+  /*  حالة أخبث: سجلات خرجت لكن بلا مشروع واحد  */
+  const noProj = backupCheck([["settings:global", {}]], 4);
+  ok(!noProj.ok && noProj.code === "noProjects",
+     "سجلات بلا مشاريع مع وجود عملاء = رفض");
+
+  ok(!backupCheck(null, 3).ok, "ردّ غير مصفوفة يُرفض ولا ينفجر");
+  ok(backupCheck([["settings:global", {}]], 0).ok, "إعدادات بلا عملاء تُقبل");
+
+  /*  الرسالة تحمل عددًا يراه المكتب لا وعدًا يصدّقه  */
+  ok(backupDone(backupCheck(rows, 2)).includes("2") &&
+     backupDone(backupCheck(rows, 2)).includes("3"),
+     "رسالة النجاح تذكر العددين — دليل لا ادّعاء");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   الاسترجاع — نسخةٌ لم تُجرَّب ليست نسخة
+   ----------------------------------------------------------------------
+   كان الاستيراد يقبل أيّ JSON فيه entries مصفوفة، ويكتب فوق البيانات،
+   ثم يعلن النجاح ولو فشلت كل كتابة في صمت. والكتابة لا تراجُع بعدها.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── الاسترجاع ──");
+
+  /*  الدورة الكاملة: ما يخرج من الحفظ يجب أن يدخل في الاسترجاع  */
+  const live = [["client:c1", { name: "برج" }], ["client:c2", { name: "فيلا" }], ["settings:global", {}]];
+  const saved = backupCheck(live, 2);
+  const onDisk = { app: "boq_office_db", version: 1, exportedAt: new Date().toISOString(), entries: live };
+  const back = readBackupFile(JSON.parse(JSON.stringify(onDisk)));
+  ok(back.ok, "الملف الذي كتبه الحفظ يقرأه الاسترجاع");
+  ok(back.projects === saved.projects, "وعدد المشاريع لم يتغيّر في الطريق");
+  ok(back.records === saved.records, "ولا عدد السجلات");
+  ok(back.entries[0][1].name === "برج", "والبيانات نفسها وصلت سليمة");
+
+  /*  ملف غريب: هذا ما كان يمرّ  */
+  ok(readBackupFile({ entries: [["a", 1]] }).code === "foreignFile",
+     "ملف بلا توقيع البرنامج يُرفض ولو كان فيه entries");
+  ok(RESTORE_MESSAGE.foreignFile.includes("لم يُستورد شيء"),
+     "والرسالة تطمئن أنه لم يُكتب شيء");
+
+  ok(readBackupFile(null).code === "notJson", "لا شيء = رفض");
+  ok(readBackupFile({ app: "boq_office_db" }).code === "noEntries", "بلا سجلات = رفض");
+  ok(readBackupFile({ app: "boq_office_db", entries: [] }).code === "emptyFile", "نسخة فارغة = رفض");
+
+  /*  ملف تالف — ويُقال أين  */
+  const c = readBackupFile({ app: "boq_office_db", entries: [["ok", 1], "خرابيط"] });
+  ok(c.code === "corrupt" && c.at === 2, "سجل تالف يُرفض ويُحدَّد موضعه");
+  ok(readBackupFile({ app: "boq_office_db", entries: [[null, 1]] }).code === "corrupt",
+     "مفتاح فارغ = تالف");
+
+  /*  والنتيجة تتبع ما كُتب فعلًا  */
+  ok(restoreOutcome(3, 0, 2).ok, "نجاح كامل = نجاح");
+  ok(restoreOutcome(3, 0, 2).text.includes("3"), "والرسالة تذكر العدد");
+  const partial = restoreOutcome(2, 5, 1);
+  ok(!partial.ok && partial.text.includes("غير مكتملة"),
+     "نجاح جزئي ليس نجاحًا — ويُقال إنه ناقص");
+  ok(!restoreOutcome(0, 7, 0).ok, "فشل كامل = فشل لا نجاح صامت");
+  ok(restoreOutcome(0, 7, 0).text.includes("لم يتغيّر شيء"),
+     "ويُطمأن أن البيانات القائمة سليمة");
 }
 
 console.log(`\n${"─".repeat(44)}\nنجح ${pass} · فشل ${fail}`);
