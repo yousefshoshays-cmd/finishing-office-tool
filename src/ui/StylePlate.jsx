@@ -42,7 +42,20 @@ function mix(hex, to, amt) {
   return `#${o.map(v => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/*  الصور الحقيقية تسبق الرسم — بلا تعديل سطر واحد.
+
+    يكفي وضع ملف باسم الطراز في مجلّد styles/ ليحلّ محلّ الرسم:
+        styles/modern.jpg · styles/neoclassic.jpg · …
+    فمن يرفع صورة مشروعه لا يُفترض فيه أن يفتح الشيفرة ليُسجّلها.
+
+    وما لا يوجد يُجرَّب مرّة واحدة ثم يُحفظ أنه غير موجود: بلا هذا
+    يُطلب الملف المفقود مع كل رسم للشاشة، فيمتلئ سجلّ الشبكة بـ٤٠٤
+    ويبطؤ العرض على شبكة ضعيفة — وهي حال من يفتحها في الموقع.  */
+const missing = new Set();
+const imgSrc = (id) => `./styles/${id}.jpg`;
+
 export default function StylePlate({ style, height = 190 }) {
+  const [useImg, setUseImg] = React.useState(() => style && !missing.has(style.id));
   if (!style) return null;
   const [c0, c1, c2, c3, c4] = style.palette;
   const id = `sp-${style.id}`;
@@ -64,6 +77,23 @@ export default function StylePlate({ style, height = 190 }) {
   const rich      = k === "classic" || k === "neoclassic";
   const legs      = k === "scandi" || k === "boho";
   const plants    = k === "boho";
+
+  /*  الصورة: يُعرض معها شريط الخامات نفسه — فيبقى لوح الألوان موحّدًا
+      بين الطرازات المصوَّرة والمرسومة، ولا تختلّ المقارنة.  */
+  if (useImg) {
+    return (
+      <div style={{ position: "relative", height, overflow: "hidden", background: mix(c0, "w", 0.4) }}>
+        <img src={imgSrc(style.id)} alt={`${style.name} — ${style.tagline}`} loading="lazy"
+             onError={() => { missing.add(style.id); setUseImg(false); }}
+             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+        <div style={{ position: "absolute", insetInline: 0, bottom: 0, height: 8, display: "flex" }}>
+          {[c0, c1, c2, c3, c4].map((c, i) => (
+            <span key={i} style={{ flex: 1, background: c }} />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={height}
