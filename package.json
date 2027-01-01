@@ -7,7 +7,7 @@
     "build:css": "tailwindcss -i ./src/tailwind-input.css -o ./styles.css --minify",
     "build:js": "esbuild src/main.jsx --bundle --minify --splitting --format=esm --loader:.jsx=jsx --define:process.env.NODE_ENV=\\\"production\\\" --outdir=assets --entry-names=main",
     "build": "npm run build:css && npm run build:js",
-    "test": "esbuild test/smoke.mjs --bundle --platform=node --outfile=/tmp/_s.cjs --format=cjs && node /tmp/_s.cjs",
+    "test": "esbuild test/smoke.mjs --bundle --platform=node --outfile=/tmp/_smoke.mjs --format=esm && node /tmp/_smoke.mjs",
     "test:roles": "esbuild test/roles.mjs --bundle --platform=node --outfile=/tmp/_r.cjs --format=cjs && node /tmp/_r.cjs",
     "test:ui": "esbuild test/render.mjs --bundle --platform=node --loader:.mjs=jsx --outfile=/tmp/_u.cjs --format=cjs && node /tmp/_u.cjs",
     "test:excel": "esbuild test/excel.mjs --bundle --platform=node --outfile=/tmp/_x.cjs --format=cjs && node /tmp/_x.cjs",

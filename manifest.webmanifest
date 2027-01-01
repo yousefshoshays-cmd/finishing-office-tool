@@ -1,0 +1,18 @@
+{
+  "name": "مكتب الاستشارات المعمارية — الموقع",
+  "short_name": "الموقع",
+  "description": "تسجيل صور الموقع والمصروفات والزيارات لحظة حدوثها.",
+  "start_url": "./?site=1",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#14110F",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

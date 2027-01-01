@@ -7,12 +7,16 @@
   <meta name="description" content="نظام متابعة العملاء وتسعير أعمال التشطيبات — مقايسة تفصيلية، عقود، ودفعات." />
   <title>نظام متابعة العملاء والتسعير — مكتب الاستشارات المعمارية</title>
   <link rel="icon" href="data:,">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- الخط مستضاف داخل الموقع: لا Google Fonts ولا أي رابط خارجي -->
   <link rel="preload" as="font" type="font/woff2" crossorigin
         href="./fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin
         href="./fonts/ibm-plex-sans-arabic-arabic-500-normal.woff2">
-  <link rel="stylesheet" href="./styles.css?v=2026.08.22b" />
+  <link rel="stylesheet" href="./styles.css?v=2027.01.01" />
   <style>
     html, body, #root { min-height: 100%; }
     body { margin: 0; background: #FFFFFF; color: #14110F;
@@ -42,5 +46,17 @@
       This application requires JavaScript to be enabled in your browser.
     </div>
   </noscript>
+  <script>
+    /* عامل الخدمة — ليفتح الموقع بلا إنترنت.
+       يُسجَّل بعد التحميل لا قبله: تسجيله مبكرًا يزاحم تنزيل الشاشة
+       نفسها على شبكة ضعيفة، وهي أولى. */
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("./sw.js").catch(function () {
+          /* متصفّح قديم أو صفحة غير آمنة — الأداة تعمل بدونه، بلا وضع طيران */
+        });
+      });
+    }
+  </script>
 </body>
 </html>
