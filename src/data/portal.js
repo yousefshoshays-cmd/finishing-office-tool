@@ -150,6 +150,32 @@ export async function changePortalPassword(username, oldPassword, newPassword) {
   return msg;
 }
 
+/*  اختيار العميل لطراز التصميم.
+
+    يُرسَل اسم المستخدم وكلمة السر مع كل نداء لأن البوابة بلا حالة على
+    الخادم: لا جلسة تُحفظ، وكل إجراء يُعيد التوثيق بنفسه. وهذا أضيق
+    بابًا من جلسة مفتوحة، وهو نفس ما يفعله تغيير كلمة السر.  */
+export async function setPortalStyle(username, password, styleId, note = "") {
+  const sb = portalClient();
+  if (!sb) throw new Error("تعذّر الاتصال بالخادم");
+  const { data, error } = await withTimeout(
+    sb.rpc("portal_set_style", {
+      p_username: String(username || "").trim(),
+      p_password: password,
+      p_style_id: styleId,
+      p_note: String(note || "").slice(0, 500),
+    }), 20000);
+  if (error) {
+    /*  الخادم الذي لم تُشغَّل عليه الهجرة بعد يقول «function does not
+        exist» — وهي رسالة لا تعني شيئًا للمكتب. نترجمها إلى ما يفعله.  */
+    const raw = String(error.message || "");
+    if (/does not exist|schema cache|PGRST202/i.test(raw))
+      throw new Error("هذه الميزة تحتاج تشغيل ملف الهجرة 019 على قاعدة البيانات مرّة واحدة.");
+    throw new Error(rpcError(error));
+  }
+  return Array.isArray(data) ? data[0] : data;
+}
+
 /*  رابط البوابة الذي يُسلَّم لصاحب الحساب.
     نفس الموقع بمعامل واحد — لا نطاق جديد ولا استضافة إضافية. */
 export function portalUrl(kind = "client", brand = {}) {
