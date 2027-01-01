@@ -16,6 +16,8 @@ import * as ct from "../src/domain/costing.js";
 import * as RS from "../src/domain/resources.js";
 import { backupCheck, BACKUP_MESSAGE, backupDone, readBackupFile, RESTORE_MESSAGE, restoreOutcome } from "../src/domain/backup.js";
 import * as Q from "../src/domain/queue.js";
+import * as ST from "../src/domain/styles.js";
+import { LEVELS } from "../src/ui/tokens.js";
 import { seedLibrary, seedRecipes, SEED_RECIPES } from "../src/domain/resourceSeed.js";
 
 let pass = 0, fail = 0;
@@ -1129,6 +1131,57 @@ console.log("\n── دفتر المقاولين ──");
   const made = tpl.clientFromTemplate(tpl.TEMPLATES[0]);
   ok(made.scopeLevel && Object.keys(made.scopeLevel).length > 0, "وبقالب صحيح تُنتج مشروعًا كاملًا");
   ok(made.templateId === tpl.TEMPLATES[0].id, "ويحمل معرّف قالبه");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   مدارس التصميم — بُعدٌ مستقلّ عن المستوى
+   ----------------------------------------------------------------------
+   المستوى = كم تدفع. الطراز = كيف يبدو. شقّتان بنفس الميزانية تمامًا
+   تختلفان اختلافًا تامًّا بالطراز — فلا يُغني أحدهما عن الآخر.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── مدارس التصميم ──");
+
+  ok(ST.STYLES.length >= 6, `${ST.STYLES.length} طرازات — تكفي ولا تُشلّ الاختيار`);
+  ok(new Set(ST.STYLE_IDS).size === ST.STYLES.length, "لا معرّف مكرّر");
+  ok(ST.STYLES.every(s => s.name && s.nameEn && s.about && s.tagline),
+     "لكل طراز اسم عربي وإنجليزي ووصف وسطر تعريفي");
+  ok(ST.STYLES.every(s => Array.isArray(s.palette) && s.palette.length === 5),
+     "ولوح ألوان من خمسة");
+  ok(ST.STYLES.every(s => s.palette.every(c => /^#[0-9A-Fa-f]{6}$/.test(c))),
+     "وكل لون بصيغة سليمة");
+  ok(ST.STYLES.every(s => s.materials.length && s.signature.length),
+     "وخامات وعلامات مميِّزة");
+  ok(ST.STYLES.every(s => LEVELS.includes(s.leans)),
+     "وكل طراز يميل لمستوى موجود فعلًا في الكتالوج");
+
+  ok(ST.styleById("neoclassic").name === "نيوكلاسيك", "البحث بالمعرّف يعمل");
+  ok(ST.styleById("لا-يوجد") === null, "ومعرّف مجهول يُرجع لا شيء لا ينهار");
+
+  /*  الميل اقتراح لا قيد  */
+  ok(ST.suggestedLevel("classic") === "سوبر لوكس", "الكلاسيك يميل للسوبر لوكس");
+  ok(ST.suggestedLevel("boho") === "اقتصادي", "والبوهيمي للاقتصادي");
+  ok(ST.suggestedLevel("مجهول") === "متوسط", "والمجهول يعود للمتوسط بلا انهيار");
+
+  /*  فجوة التوقّعات — أكثر ما يُفسد التسليم  */
+  const gap = ST.styleFit("classic", "اقتصادي");
+  ok(!gap.ok, "كلاسيك بمقايسة اقتصادي = فجوة تُعلَن");
+  ok(gap.note.includes("سوبر لوكس") && gap.note.includes("اقتصادي"),
+     "والرسالة تذكر المستويين معًا");
+  ok(ST.styleFit("boho", "سوبر لوكس").ok,
+     "والعكس ليس فجوة: ميزانية أعلى من الطراز لا تُقلق");
+  ok(ST.styleFit("modern", "متوسط").ok, "والتطابق لا ينبّه");
+
+  /*  الاختيار موثّق بتاريخه — لا رسالة واتساب تُنسى  */
+  const ch = ST.makeChoice("modern", "أحب الرمادي", "client", new Date("2027-01-01"));
+  ok(ch.styleId === "modern" && ch.by === "client", "الاختيار يحمل الطراز ومن اختاره");
+  ok(ch.at.startsWith("2027-01-01"), "وتاريخه");
+  ok(ST.choiceLabel(ch).includes("مودرن") && ST.choiceLabel(ch).includes("2027-01-01"),
+     "والعبارة تقول ماذا ومتى");
+  let bad = false;
+  try { ST.makeChoice("خرابيط"); } catch { bad = true; }
+  ok(bad, "وطراز غير معروف يُرفض عند الباب");
+  ok(ST.choiceLabel(null) === "", "ولا اختيار = لا عبارة");
 }
 
 console.log(`\n${"─".repeat(44)}\nنجح ${pass} · فشل ${fail}`);
