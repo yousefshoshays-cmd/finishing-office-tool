@@ -31,6 +31,10 @@ export function routeOf() {
     if (v === "client" || v === "c" || v === "1" || v === "") return "client";
     return "client";
   }
+  /*  شاشة الموقع — رابط مستقلّ يُحفظ على الشاشة الرئيسية للهاتف.
+      بابها خاصّ لأن من يفتحها في الموقع لا يريد الأداة، ولأن الموزّع
+      يُحمّلها وحدها فلا ينزّل التسعير والعقود على شبكة ضعيفة. */
+  if (q.has("site")) return "site";
   if (q.has("preview")) return "preview";
   if (q.has("app") || q.has("office")) return "office";
 
