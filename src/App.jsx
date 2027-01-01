@@ -868,18 +868,24 @@ function AppInner() {
       const text = await file.text();
       const payload = JSON.parse(text);
 
-      /*  يُفحص الملف كاملًا قبل أن نكتب حرفًا — فالكتابة لا تراجُع بعدها. */
-      const file = readBackupFile(payload);
-      if (!file.ok) { showToast(RESTORE_MESSAGE[file.code] || "ملف غير صالح"); return; }
+      /*  يُفحص الملف كاملًا قبل أن نكتب حرفًا — فالكتابة لا تراجُع بعدها.
+
+          واسمه `backup` لا `file`: المعامل اسمه file، و`const file` هنا
+          يحجبه داخل كتلة try كلّها، فينهار السطر الأول قبل أن يبدأ.
+          صياغةٌ سليمة وانهيارٌ وقت التشغيل — مرّ من البناء ومن ٥٢٢
+          اختبارًا، ولم يظهر إلا بالتجربة في متصفّح حقيقي. وهو ثاني مرّة
+          يلدغنا فيها اسمٌ محليّ يحجب ما حوله.  */
+      const backup = readBackupFile(payload);
+      if (!backup.ok) { showToast(RESTORE_MESSAGE[backup.code] || "ملف غير صالح"); return; }
 
       /*  ونَعُدّ ما كُتب فعلًا. كان يكفي أن تمرّ الحلقة لتظهر رسالة نجاح،
           ولو فشلت كل كتابة في صمت.  */
       let written = 0, failed = 0;
-      for (const [key, value] of file.entries) {
+      for (const [key, value] of backup.entries) {
         try { await storageSet(key, value); written++; }
         catch (e) { failed++; console.error("تعذّرت كتابة", key, e); }
       }
-      const res = restoreOutcome(written, failed, file.projects);
+      const res = restoreOutcome(written, failed, backup.projects);
       if (!res.ok) { showToast(res.text); recordCrash(new Error(res.text), "استيراد نسخة"); }
       // reload from storage
       const settingsVal = await storageGet("settings:global", DEFAULT_SETTINGS);
@@ -888,7 +894,17 @@ function AppInner() {
       const loaded = [];
       for (const k of keys) {
         const c = await storageGet(k, null);
-        if (c) loaded.push(c);
+        /*  migrateClient هنا كما في التحميل العادي — وكان ناقصًا.
+
+            والنسخة المستوردة هي أرجح مصدر لسجلّ ناقص: كُتبت بإصدار
+            أقدم لم يكن يعرف scopeLevel بعد. فتدخل البيانات سليمة ثم
+            تنهار الشاشة عند أول بند اسمه «تصميم» — ويبدو العطل كأنّ
+            الاستيراد أفسد البيانات، وهي سليمة.
+
+            وتعليق migrateClient نفسه كان يحذّر من هذا الطريق بالاسم:
+            «من أين يأتي سجلّ ناقص؟ من نسخة احتياطية قديمة، أو استيراد».
+            الحارس كان مكتوبًا، والباب الذي حذّر منه وحده بلا حارس.  */
+        if (c) loaded.push(migrateClient(c));
       }
       loaded.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
       setClients(loaded);
