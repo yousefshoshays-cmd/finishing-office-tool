@@ -656,10 +656,12 @@ function AppInner() {
         }
       } catch (e) {
         console.error("startup failed", e);
-        if (cloud) {
-          setConnectionError(true);
-          setConnectionErrorDetail(e?.message || String(e));
-        }
+        /*  كان هذا يُعلن الخطأ في الوضع السحابي وحده، فإخفاق القراءة
+            على الجهاز يمرّ صامتًا: تُفتح الأداة فارغة بلا مشروع واحد
+            ولا كلمة تفسير — وهذا أسوأ ما يراه مكتبٌ بياناته عنده.
+            فالآن يُعلَن في الحالتين، وبنصٍّ يخصّ كلًّا منهما.  */
+        setConnectionError(true);
+        setConnectionErrorDetail(e?.message || String(e));
       }
       clearTimeout(slowTimer);
       setSlowStart(false);
@@ -1006,9 +1008,13 @@ function AppInner() {
     return (
       <div className="flex min-h-[700px] items-center justify-center" style={{ backgroundColor: LIGHT }}>
         <div className="w-full max-w-md rounded-2xl p-8 text-center shadow-sm" style={{ backgroundColor: "#FFFFFF", border: `1px solid ${BORDER}` }}>
-          <div className="mb-2 text-lg font-bold" style={{ color: "#A8322B" }}>{t("تعذر الاتصال بالخادم السحابي")}</div>
+          <div className="mb-2 text-lg font-bold" style={{ color: "#A8322B" }}>
+            {cloud ? t("تعذر الاتصال بالخادم السحابي") : t("تعذّرت قراءة بياناتك من هذا الجهاز")}
+          </div>
           <p className="mb-3 text-sm leading-6 text-muted">
-            {t("تأكد من صحة رابط ومفتاح Supabase في الإعدادات، ومن اتصالك بالإنترنت. بياناتك المحلية السابقة لم تتأثر.")}
+            {cloud
+              ? t("تأكد من صحة رابط ومفتاح Supabase في الإعدادات، ومن اتصالك بالإنترنت. بياناتك المحلية السابقة لم تتأثر.")
+              : t("بياناتك لم تُمسح — لكن المتصفّح منع القراءة. جرّب إعادة المحاولة، أو افتح الأداة في نافذة عادية لا نافذة تصفّح خفي.")}
           </p>
           {connectionErrorDetail && (
             <div className="mb-5 rounded-lg p-3 text-left text-xs" style={{ backgroundColor: "#FCE9E9", color: "#8A1414", direction: "ltr", wordBreak: "break-word" }}>
@@ -1022,12 +1028,14 @@ function AppInner() {
           >
             {t("إعادة المحاولة")}
           </button>
-          <button
-            onClick={() => { setCloudConfig(null); window.location.reload(); }}
-            className="w-full rounded-lg py-2.5 text-sm font-bold text-white bg-navy"
-          >
-            {t("تعطيل المزامنة السحابية والعودة للتخزين المحلي")}
-          </button>
+          {cloud && (
+            <button
+              onClick={() => { setCloudConfig(null); window.location.reload(); }}
+              className="w-full rounded-lg py-2.5 text-sm font-bold text-white bg-navy"
+            >
+              {t("تعطيل المزامنة السحابية والعودة للتخزين المحلي")}
+            </button>
+          )}
         </div>
       </div>
     );
