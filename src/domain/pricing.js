@@ -95,7 +95,30 @@ const has = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k)
 /* ctx اختياري: { lib, book } — حين يُمرَّر ويكون الاشتقاق مُشغَّلًا،
    يأتي سعر الوحدة من موارد المكتب لا من رقم الكتالوج الثابت.
    بدونه يعمل النظام كما كان تمامًا — لا شيء ينكسر. */
+/* ════════════════════════════════════════════════════════════════════════
+   سياق التسعير — مكتبةُ الموارد ودفترُ الأسعار، في موضعٍ واحد
+
+   الاشتقاق يحتاج المكتبة والدفتر معًا. ولو مُرّرا كخاصيّةٍ من مكوّنٍ إلى
+   مكوّن لوجب تعديل ثلاثة وعشرين موضعًا في سبعة ملفّات — ونسيان موضعٍ
+   واحد يعني رقمًا على الشاشة يخالف رقمًا في الإكسل. وقد رأينا للتوّ ما
+   يفعله هذا: عقدٌ موقّع يظهر للعميل بفارق ٤٨٪ لأن موضعًا واحدًا كان
+   يحسب من الحيّ.
+
+   فالسياق يُضبَط مرّةً واحدة في مكانٍ واحد، ويقرأه كل من يُسعّر. لا
+   لأن الحالة العامّة جميلة — ليست كذلك — بل لأن الاتّساق هنا أهمّ من
+   النقاء، والبديل يضمن التناقض.
+
+   والاختبارات لا تُضبط لها: كلّها تمرّر السياق صراحةً كما كانت، وهذا
+   الافتراضيّ يبقى فارغًا عندها — فتظلّ كل دالّة نقيّةً تحت الاختبار.
+   ══════════════════════════════════════════════════════════════════════ */
+let defaultPricingCtx = null;
+export function setPricingContext(ctx) {
+  defaultPricingCtx = (ctx && ctx.lib && ctx.book) ? ctx : null;
+}
+export function getPricingContext() { return defaultPricingCtx; }
+
 export function resolveItem(client, item, area, ctx = null) {
+  ctx = ctx || defaultPricingCtx;
   const [scope, name, unit, qtyFn, prices, id] = item;
   const rec = (client.items || {})[id] || {};
 
@@ -190,6 +213,59 @@ export function calcByPhase(client, settings, items = ITEMS, ctx = null) {
   };
 }
 
+/* ════════════════════════════════════════════════════════════════════════
+   التوزيع المرحليّ المعتمَد — ما يراه العميل يجب أن يكون عقده
+
+   كان هذا العطل: effectiveTotals تحترم العقد المجمّد، لكن التوزيع
+   المرحليّ (calcByPhase) يُحسب من البيانات الحيّة دائمًا. وخطّة الدفع
+   مبنيّة عليه، وبوابة العميل تعرضها.
+
+   فكانت النتيجة أن عقدًا موقّعًا بـ ٨٤٩٬٠٧٦ — يراه المكتب مجمّدًا —
+   يظهر للعميل في بوابته ١٬٢٥٦٬٩٣٤ بعد تعديلٍ في المساحة. فرقٌ ٤٨٪
+   في الرقم القانونيّ، وفي «المستحقّ الآن» الذي يُطالَب به، وفي العقد
+   الذي يُصدَّر وورد.
+
+   ولم يكن أحدٌ ليكتشفه من الشاشة: كل رقمٍ يبدو معقولًا وحده.
+
+   فالآن: إن وُجد عقد، يُعاد بناء التوزيع من بنود العقد نفسها ومن
+   الإعدادات السارية وقت توقيعه — لا من الحيّ. وكلّ عرضٍ للسعر بعد
+   التعاقد يمرّ من هنا كما يمرّ من effectiveTotals.
+   ══════════════════════════════════════════════════════════════════════ */
+export function effectiveByPhase(client, settings, ctx = null) {
+  const snap = client?.contract;
+  if (!snap || !Array.isArray(snap.lines)) {
+    return { ...calcByPhase(client, settings, ITEMS, ctx), frozen: false };
+  }
+  /*  إعدادات وقت التوقيع، لا إعدادات اليوم: تغيير نسبة الإشراف أو
+      الضريبة بعد التوقيع لا يحرّك عقدًا موقّعًا.  */
+  const st = { ...settings, ...(snap.settings || {}) };
+  const phases = PHASES.map(phase => {
+    const lines = (snap.lines || []).filter(l => phaseOf(l.id, l.scope) === phase);
+    const base = lines.reduce((s, l) => s + (Number(l.total) || 0), 0);
+    const execPortion = lines
+      .filter(l => EXEC_SCOPES.includes(l.scope))
+      .reduce((s, l) => s + (Number(l.total) || 0), 0);
+    const supervision = execPortion * (Number(st.supervisionPct) || 0);
+    const contingency = (execPortion + supervision) * (Number(st.contingencyPct) || 0);
+    const net = base + supervision + contingency;
+    const vat = net * (Number(st.vatPct) || 0);
+    return {
+      phase, lines: lines.map(l => ({ ...l, included: true })),
+      base, execPortion, supervision, contingency, net, vat,
+      quote: net + vat,
+      itemCount: lines.length,
+      empty: lines.length === 0,
+    };
+  });
+  return {
+    phases,
+    grandTotal: phases.reduce((s, p) => s + p.quote, 0),
+    net: phases.reduce((s, p) => s + p.net, 0),
+    vat: phases.reduce((s, p) => s + p.vat, 0),
+    frozen: true,
+  };
+}
+
 /* ============================= تجميد المقايسة عند التعاقد =============================
    قبل هذا، العقد كان يُولَّد لحظيًا من البيانات الحالية. يعني أن تعديل سعر
    السوق بعد التوقيع كان يغيّر أرقام عقد موقّع بأثر رجعي — وهو خلل تجاري خطير.
@@ -226,11 +302,16 @@ export function amendContract(prev, client, settings, actorName = "", ctx = null
 
 /* الأرقام المعتمدة: من اللقطة إن وُجدت، وإلا من الحساب الحي.
    كل عرض للسعر بعد التعاقد يجب أن يمر من هنا. */
-export function effectiveTotals(client, settings) {
+/*  العقد الموقّع مجمّد: أسعاره مخزّنة في لحظة التوقيع، ولا تمسّها مكتبة
+    الموارد مهما تحرّك السوق. وهذا أوّل ما اشتُرط في المحرّك — لأن عقدًا
+    تتغيّر أرقامه بعد توقيعه ليس عقدًا.
+
+    والمقايسة المفتوحة تتبع المكتبة، إن شغّل المكتب الاشتقاق. */
+export function effectiveTotals(client, settings, ctx = null) {
   if (client.contract?.totals) {
     return { ...client.contract.totals, frozen: true, signedAt: client.contract.signedAt, version: client.contract.version };
   }
-  return { ...calcClient(client, settings), frozen: false };
+  return { ...calcClient(client, settings, ctx), frozen: false };
 }
 
 /* ============================= التقدّم مشتق لا مخزّن =============================
