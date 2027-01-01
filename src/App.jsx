@@ -53,6 +53,9 @@ import {
   Eyebrow, Rule, LangToggle, CoverUpload,
 } from "./ui/editorial.jsx";
 import { t, useLang, applyDocumentLang, currency } from "./ui/i18n.js";
+import Resources from "./ui/Resources.jsx";
+import { setPricingContext } from "./domain/pricing.js";
+import { DEFAULT_RESOURCES } from "./domain/resources.js";
 import { PriceBookPanel, FullItemBOQ, RoomSchedule, FinancePanel } from "./ui/ProjectTools.jsx";
 import { ContractorsRegistry, ContractorRecordForm, NewContractorForm, PortalAccessPanel, Stars, StatCard } from "./ui/Contractors.jsx";
 import { PhaseSpend, PhaseBOQ, PhaseCollection, CostAnalysis, ContractorLedger, DayLabourForm, InvoicePhoto, KindBar, SummaryRow } from "./ui/Phases.jsx";
@@ -66,8 +69,7 @@ import { routeOf, doorUrls, forgetEntry } from "./data/entry.js";
 import { ITEMS, SPECS, fmt, DEFAULT_SETTINGS, officeLine } from "./domain/catalogue.js";
 import {
   newClient, resolveItem, calcClient, calcByPhase, migrateClient, progressFromVisits,
-  ownsClient, linkEngineer, buildContractSnapshot, amendContract, effectiveTotals,
-} from "./domain/pricing.js";
+  ownsClient, linkEngineer, buildContractSnapshot, amendContract, effectiveTotals, effectiveByPhase } from "./domain/pricing.js";
 import {
   NAVY, NAVY_DARK, GOLD, LIGHT, BORDER, TEXT, MUTED,
   LEVELS, LEVEL_COLORS, SCOPES, STAGES, STAGE_COLORS,
@@ -428,7 +430,8 @@ function buildSubTabs(section, currentMember, license, isAdmin) {
     return [
       { key: "dashboard", label: "لوحة المتابعة", Icon: LayoutDashboard },
       ...(can(currentMember, "viewCostBasis")
-        ? [{ key: "pricebook", label: "دفتر الأسعار", Icon: Ruler }] : []),
+        ? [{ key: "pricebook", label: "دفتر الأسعار", Icon: Ruler },
+           { key: "resources", label: "مكتبة الموارد", Icon: FileSpreadsheet }] : []),
       { key: "settings", label: "الإعدادات", Icon: Settings },
       ...(license?.loaded && license.status !== "local"
         ? [{ key: "billing", label: "الاشتراك", Icon: CreditCard }] : []),
@@ -444,6 +447,15 @@ function AppInner() {
   const [clients, setClients] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [priceBook, setPriceBook] = useState(DEFAULT_PRICEBOOK);
+  /*  مكتبة الموارد — أسعار الموردين التي تُشتقّ منها أسعار البنود.
+      كان المحرّك موجودًا بلا مكانٍ يحفظ مكتبته، فلا يعمل أبدًا. */
+  const [resources, setResources] = useState(DEFAULT_RESOURCES);
+
+  /*  يُضبَط أثناء الرسم لا بعده: لو ضُبط في useEffect لرُسمت أوّل شاشة
+      بأسعار الكتالوج ثم قفزت — ورقمٌ يقفز أمام عميلٍ جالس أسوأ من
+      انتظارٍ قصير.  */
+  useMemo(() => { setPricingContext({ lib: resources, book: priceBook }); return null; },
+          [resources, priceBook]);
   const [tab, setTab] = useState("dashboard");
   const [section, setSection] = useState("office");   // office | clients | contractors
   /* دفتر المقاولين: بيانات مكتب لا بيانات مشروع، فيُخزَّن مستقلًا
@@ -494,6 +506,7 @@ function AppInner() {
     const settingsVal = await storageGet("settings:global", DEFAULT_SETTINGS);
     setSettings(settingsVal);
     setPriceBook(await storageGet("settings:pricebook", DEFAULT_PRICEBOOK));
+    setResources(await storageGet("settings:resources", DEFAULT_RESOURCES));
     setContractorBook(await storageGet("settings:contractors", EMPTY_BOOK));
     const keys = await storageListKeys("client:");
     const loaded = [];
@@ -895,7 +908,7 @@ function AppInner() {
     let contracted = 0, collected = 0, spent = 0, profit = 0;
     const dueRows = [], pendingRows = [], overrunRows = [];
     for (const c of visibleClients) {
-      const byPhase = calcByPhase(c, settings);
+      const byPhase = effectiveByPhase(c, settings);
       const cv = contractValue(c);
       const plan = phasePaymentPlan(c, settings, byPhase);
       const budget = phaseBudget(c, byPhase);
@@ -1131,6 +1144,15 @@ function AppInner() {
             onBack={() => setSelectedId(null)}
             onChange={(patch) => updateClient(selected.id, patch)}
             onDelete={() => deleteClient(selected.id)}
+          />
+        )}
+
+        {tab === "resources" && (
+          <Resources
+            lib={resources}
+            book={priceBook}
+            onSaveLib={async (next) => { setResources(next); await storageSet("settings:resources", next); }}
+            onSaveBook={async (next) => { setPriceBook(next); await storageSet("settings:pricebook", next); }}
           />
         )}
 
