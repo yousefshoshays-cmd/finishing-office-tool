@@ -72,15 +72,20 @@ export function getSupabase() {
   return _supabaseClient;
 }
 
+/* ════════════════════════════════════════════════════════════════════════
+   «غير موجود» شيء، و«تعذّرت القراءة» شيء آخر
+
+   كانت القراءة تعيد القيمة البديلة في الحالتين معًا. وهذا يعني أن
+   إخفاق قراءة سجلٍّ واحد يُقرأ كأن السجلّ غير موجود — فيختفي المشروع
+   من القائمة بلا أثر، ويرى المكتب تسعة من عشرة ولا يدري.
+
+   فالآن: السجلّ الغائب يعيد البديل (وهذا صواب: الإعدادات لها افتراضي)،
+   والقراءة المخفقة تُرمى.
+   ══════════════════════════════════════════════════════════════════════ */
 export async function localGet(key, fallback) {
-  try {
-    const db = await getDB();
-    const v = await db.get(STORE, key);
-    return v !== undefined ? v : fallback;
-  } catch (e) {
-    console.error("localGet failed", key, e);
-    return fallback;
-  }
+  const db = await getDB();
+  const v = await db.get(STORE, key);
+  return v !== undefined ? v : fallback;
 }
 /* ════════════════════════════════════════════════════════════════════════
    الكتابة تُعلن فشلها — ولا تعود بـ false يبتلعها المنادي
@@ -113,26 +118,17 @@ export async function localDelete(key) {
   await db.delete(STORE, key);
   return true;
 }
+/*  وقائمة المفاتيح أخطر: إخفاقها يعيد مصفوفة فارغة، فيفتح المكتب
+    أداته فيجدها بلا مشروع واحد — بلا خطأ ولا تفسير. */
 export async function localListKeys(prefix) {
-  try {
-    const db = await getDB();
-    const all = await db.getAllKeys(STORE);
-    return all.filter((k) => typeof k === "string" && k.startsWith(prefix));
-  } catch (e) {
-    console.error("localListKeys failed", prefix, e);
-    return [];
-  }
+  const db = await getDB();
+  const all = await db.getAllKeys(STORE);
+  return all.filter((k) => typeof k === "string" && k.startsWith(prefix));
 }
 export async function localGetAllEntries() {
-  try {
-    const db = await getDB();
-    const keys = await db.getAllKeys(STORE);
-    const entries = await Promise.all(keys.map(async (k) => [k, await db.get(STORE, k)]));
-    return entries;
-  } catch (e) {
-    console.error("localGetAllEntries failed", e);
-    return [];
-  }
+  const db = await getDB();
+  const keys = await db.getAllKeys(STORE);
+  return await Promise.all(keys.map(async (k) => [k, await db.get(STORE, k)]));
 }
 
 export function withTimeout(promise, ms = 8000) {
@@ -165,14 +161,11 @@ export function clearOrgCache() { _orgId = null; }
 
 export async function cloudGet(key, fallback) {
   const sb = getSupabase();
-  try {
-    const { data, error } = await withTimeout(sb.from("kv").select("value").eq("key", key).maybeSingle());
-    if (error || !data) return fallback;
-    return data.value;
-  } catch (e) {
-    console.error("cloudGet failed", key, e);
-    return fallback;
-  }
+  if (!sb) throw new Error("لا يوجد اتصال بالخادم");
+  const { data, error } = await withTimeout(sb.from("kv").select("value").eq("key", key).maybeSingle());
+  if (error) throw new Error(error.message || "تعذّرت القراءة من الخادم");
+  if (!data) return fallback;
+  return data.value;
 }
 export async function cloudSet(key, value) {
   const sb = getSupabase();
@@ -197,14 +190,11 @@ export async function cloudDelete(key) {
 }
 export async function cloudListKeys(prefix) {
   const sb = getSupabase();
-  try {
-    const { data, error } = await withTimeout(sb.from("kv").select("key").like("key", prefix + "%"));
-    if (error || !data) return [];
-    return data.map((r) => r.key);
-  } catch (e) {
-    console.error("cloudListKeys failed", prefix, e);
-    return [];
-  }
+  if (!sb) throw new Error("لا يوجد اتصال بالخادم");
+  const { data, error } = await withTimeout(sb.from("kv").select("key").like("key", prefix + "%"));
+  if (error) throw new Error(error.message || "تعذّرت قراءة قائمة المشاريع");
+  if (!Array.isArray(data)) throw new Error("ردّ الخادم غير مفهوم");
+  return data.map((r) => r.key);
 }
 /*  قراءة كل شيء — للنسخة الاحتياطية وحدها.
 
