@@ -987,5 +987,36 @@ console.log("\n── دفتر المقاولين ──");
      "ويُطمأن أن البيانات القائمة سليمة");
 }
 
+/* ══════════════════════════════════════════════════════════════════════
+   الاستيراد لا يُدخل سجلًّا ناقصًا إلى الشاشة
+   ----------------------------------------------------------------------
+   سجلّ كُتب بإصدار أقدم لا يحوي scopeLevel. الحساب يفترض وجوده، فأول
+   بند اسمه «تصميم» يُسقط الشاشة. والتحميل العادي يمرّ بـ migrateClient،
+   لكن مسار الاستيراد كان يقرأ بلا هجرة — فتدخل البيانات سليمة ثم
+   تنهار الشاشة، ويبدو العطل كأنّ الاستيراد أفسدها وهي سليمة.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── الاستيراد والسجلّ الناقص ──");
+  const old = { id: "c9", name: "مشروع قديم", area: 150, stage: "قيد التنفيذ" };
+
+  ok(!old.scopeLevel, "السجلّ القديم بلا scopeLevel فعلًا");
+
+  let crashed = false;
+  try { calcClient(old, DEFAULT_SETTINGS); } catch { crashed = true; }
+  ok(crashed, "وبلا هجرة ينهار الحساب — هذا هو العطل");
+
+  const fixed = migrateClient(old);
+  ok(fixed.scopeLevel && typeof fixed.scopeLevel === "object",
+     "migrateClient يملأ scopeLevel");
+  ok(fixed.scopeIncluded && typeof fixed.scopeIncluded === "object",
+     "و scopeIncluded معه");
+
+  let ok2 = true;
+  try { calcClient(fixed, DEFAULT_SETTINGS); } catch { ok2 = false; }
+  ok(ok2, "وبعدها يُحسب بلا انهيار");
+
+  ok(fixed.name === "مشروع قديم" && fixed.area === 150, "ولم تُمسّ بياناته");
+}
+
 console.log(`\n${"─".repeat(44)}\nنجح ${pass} · فشل ${fail}`);
 process.exit(fail ? 1 : 0);
