@@ -82,23 +82,36 @@ export async function localGet(key, fallback) {
     return fallback;
   }
 }
+/* ════════════════════════════════════════════════════════════════════════
+   الكتابة تُعلن فشلها — ولا تعود بـ false يبتلعها المنادي
+
+   كانت localSet و cloudSet تلتقطان كل خطأ وتعيدان false. وكل موضع
+   ينادي الحفظ في الأداة مكتوب هكذا:
+
+       try { await storageSet(...) } catch { أظهر تحذيرًا }
+
+   فلا يُرمى خطأ قطّ، ولا يُفحص الـ false — فالـ catch شيفرة ميّتة،
+   والتحذير لا يظهر أبدًا. والأسوأ أن الشاشة تكون قد عرضت التعديل
+   بالفعل (تحديث متفائل)، فيرى المكتب عمله أمامه وهو لم يُحفظ، ويغلق
+   الصفحة فيضيع.
+
+   وأخطر مواضعها طابور الموقع: مُرسِله يكتب ثم يُرجع «نجح»، فيُحذف
+   البند من الطابور — فيضيع مصروفٌ سُجّل بلا تغطية، وهو عين ما بُني
+   الطابور ليمنعه.
+
+   فالآن تُرمى الأخطاء. ولا تغيير في أي موضع نداء: كلّها تتوقّع الرمي
+   أصلًا، وهذا ما كان ينقصها.
+   ══════════════════════════════════════════════════════════════════════ */
+
 export async function localSet(key, value) {
-  try {
-    const db = await getDB();
-    await db.put(STORE, value, key);
-    return true;
-  } catch (e) {
-    console.error("localSet failed", key, e);
-    return false;
-  }
+  const db = await getDB();
+  await db.put(STORE, value, key);
+  return true;
 }
 export async function localDelete(key) {
-  try {
-    const db = await getDB();
-    await db.delete(STORE, key);
-  } catch (e) {
-    console.error("localDelete failed", key, e);
-  }
+  const db = await getDB();
+  await db.delete(STORE, key);
+  return true;
 }
 export async function localListKeys(prefix) {
   try {
@@ -163,26 +176,24 @@ export async function cloudGet(key, fallback) {
 }
 export async function cloudSet(key, value) {
   const sb = getSupabase();
-  try {
-    const orgId = await getOrgId();
-    const row = { key, value, updated_at: new Date().toISOString() };
-    if (orgId) row.org_id = orgId;
-    const { error } = await withTimeout(
-      sb.from("kv").upsert(row, orgId ? { onConflict: "org_id,key" } : undefined)
-    );
-    return !error;
-  } catch (e) {
-    console.error("cloudSet failed", key, e);
-    return false;
-  }
+  if (!sb) throw new Error("لا يوجد اتصال بالخادم");
+  const orgId = await getOrgId();
+  const row = { key, value, updated_at: new Date().toISOString() };
+  if (orgId) row.org_id = orgId;
+  const { error } = await withTimeout(
+    sb.from("kv").upsert(row, orgId ? { onConflict: "org_id,key" } : undefined)
+  );
+  /*  خطأ الخادم يُرفع كما هو: رسالته تقول السبب (صلاحية؟ اتصال؟)،
+      وبلاها يرى المكتب «تعذّر الحفظ» بلا ما يدلّه على التصرّف. */
+  if (error) throw new Error(error.message || "تعذّرت الكتابة على الخادم");
+  return true;
 }
 export async function cloudDelete(key) {
   const sb = getSupabase();
-  try {
-    await withTimeout(sb.from("kv").delete().eq("key", key));
-  } catch (e) {
-    console.error("cloudDelete failed", key, e);
-  }
+  if (!sb) throw new Error("لا يوجد اتصال بالخادم");
+  const { error } = await withTimeout(sb.from("kv").delete().eq("key", key));
+  if (error) throw new Error(error.message || "تعذّر الحذف من الخادم");
+  return true;
 }
 export async function cloudListKeys(prefix) {
   const sb = getSupabase();
