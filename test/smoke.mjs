@@ -1,6 +1,7 @@
 import {
   newClient, resolveItem, calcClient, calcByPhase, migrateClient, progressFromVisits,
-  ownsClient, buildContractSnapshot, amendContract, effectiveTotals,
+  ownsClient, buildContractSnapshot, amendContract, effectiveTotals, effectiveByPhase,
+  setPricingContext,
 } from "../src/domain/pricing.js";
 import { ITEMS, DEFAULT_SETTINGS, fmt, phaseOf, ITEM_PHASE } from "../src/domain/catalogue.js";
 import { PHASES } from "../src/ui/tokens.js";
@@ -21,6 +22,7 @@ import * as PW from "../src/domain/password.js";
 import { routeOf } from "../src/data/entry.js";
 import { LEVELS } from "../src/ui/tokens.js";
 import { seedLibrary, seedRecipes, SEED_RECIPES } from "../src/domain/resourceSeed.js";
+import { DEFAULT_RESOURCES } from "../src/domain/resources.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { cond ? pass++ : fail++; console.log((cond ? "✅" : "❌") + " " + msg); };
@@ -1184,6 +1186,115 @@ console.log("\n── دفتر المقاولين ──");
   try { ST.makeChoice("خرابيط"); } catch { bad = true; }
   ok(bad, "وطراز غير معروف يُرفض عند الباب");
   ok(ST.choiceLabel(null) === "", "ولا اختيار = لا عبارة");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   مكتبة الموارد — المحرّك الذي كان مبنيًّا وغير موصول
+
+   في المستودع محرّك اشتقاق كامل: سعر المورد ← وصفة البند ← تكلفة
+   الوحدة ← سعر البيع. ولم يكن يعمل قطّ — لا لعطلٍ فيه، بل لأن أحدًا
+   لم يمرّر المكتبة إلى resolveItem، فكان ctx.lib غائبًا دائمًا.
+
+   وهذه الاختبارات تحرس الشرطين اللذين يجعلانه آمنًا:
+     ألّا يتحرّك سعرٌ قبل أن يقرّره المكتب، وألّا يتحرّك عقدٌ موقّع أبدًا.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── مكتبة الموارد ──");
+  const st = { ...DEFAULT_SETTINGS };
+  const c = { ...newClient(), area: 200 };
+  const base = calcClient(c, st).grandTotal;
+
+  const lib = seedLibrary(DEFAULT_RESOURCES);
+  const plain = seedRecipes({ ...pb.DEFAULT_PRICEBOOK });
+
+  ok(Object.keys(lib.items).length >= 40, "المكتبة الابتدائية فيها أربعون موردًا فأكثر");
+  ok(Object.values(lib.items).every(r => r.needsReview),
+     "وكلّها معلَّمة «تحتاج مراجعة» — فلا يتسلّل سعرٌ تقريبيّ إلى عقد");
+
+  /*  الشرط الأول: وجود المكتبة وحده لا يغيّر سعرًا  */
+  setPricingContext({ lib, book: plain });
+  ok(Math.abs(calcClient(c, st).grandTotal - base) < 1,
+     "وجود المكتبة لا يغيّر سعرًا — الاشتقاق مطفأ حتى يُشغّله المكتب");
+
+  /*  والشرط الثاني: حين يُشغَّل، يتحرّك — وإلّا فالمفتاح كاذب  */
+  const on = { ...plain, useDerivedPricing: true };
+  setPricingContext({ lib, book: on });
+  const derived = calcClient(c, st).grandTotal;
+  ok(Math.abs(derived - base) > 1, "وحين يُشغَّل: السعر يتبع الموردين فعلًا");
+
+  /*  وعقدٌ وُقِّع قبل التشغيل لا يتحرّك بعده — هذا أوّل شروط المحرّك  */
+  setPricingContext({ lib, book: plain });
+  const signed = { ...c, contract: buildContractSnapshot(c, st) };
+  const atSign = effectiveTotals(signed, st).grandTotal;
+  setPricingContext({ lib, book: on });
+  ok(Math.abs(effectiveTotals(signed, st).grandTotal - atSign) < 1,
+     "وعقدٌ موقّع لا يتحرّك ولو تحرّك السوق كلّه");
+
+  /*  ومورد بلا سعر لا يُخترع له رقم  */
+  const holed = { ...lib, items: Object.fromEntries(
+    Object.entries(lib.items).map(([k, r], i) => [k, i === 0 ? { ...r, price: 0 } : r])) };
+  setPricingContext({ lib: holed, book: on });
+  ok(calcClient(c, st).grandTotal > 0, "ومورد بلا سعر لا يُسقط الحساب");
+
+  /*  والسياق يُنظَّف: بقاؤه يُلوّث اختبارات بعده  */
+  setPricingContext(null);
+  ok(Math.abs(calcClient(c, st).grandTotal - base) < 1, "ورفع السياق يُعيد أسعار الكتالوج");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   العقد الموقّع رقمٌ واحد — في كل شاشة وكل ملفّ
+
+   كان هذا أخطر ما ظهر في المراجعة: effectiveTotals تحترم العقد المجمّد،
+   لكن التوزيع المرحليّ كان يُحسب من البيانات الحيّة دائمًا. وخطّة الدفع
+   مبنيّة عليه، وبوابة العميل تعرضها، والعقد يُصدَّر منها.
+
+   فعقدٌ موقّع بـ ٨٤٩٬٠٧٦ — يراه المكتب مجمّدًا — كان يظهر للعميل في
+   بوابته ١٬٢٥٦٬٩٥٤ بعد تعديلٍ في المساحة. فرقٌ ٤٨٪ في الرقم القانونيّ،
+   وفي «المستحقّ الآن» الذي يُطالَب به.
+
+   ولم يكن ليُكتشف من الشاشة: كل رقمٍ يبدو معقولًا وحده. إنما يظهر حين
+   يُوضع رقمان متقابلين — وهذا ما يفعله هذا الاختبار.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── العقد الموقّع رقمٌ واحد ──");
+  const st = { ...DEFAULT_SETTINGS };
+  let c = { ...newClient(), name: "برج المعادي", area: 200 };
+  c = { ...c, contract: buildContractSnapshot(c, st) };
+  const signed = effectiveTotals(c, st).grandTotal;
+  ok(signed > 0, "عقدٌ موقّع له قيمة");
+
+  /*  ثمّ يعدّل المكتب المساحة بعد التوقيع — وهذا يحدث: أمر تغيير،
+      أو تصحيح خطأ إدخال. والعقد يجب ألّا يتحرّك.  */
+  c = { ...c, area: 400 };
+
+  const office = effectiveTotals(c, st).grandTotal;
+  const phased = effectiveByPhase(c, st);
+  const plan = fin.phasePaymentPlan(c, st, phased);
+
+  ok(Math.abs(office - signed) < 1, "المكتب يرى قيمة العقد لا الحيّ");
+  ok(phased.frozen === true, "والتوزيع المرحليّ معلَّم أنه مجمّد");
+  ok(Math.abs(plan.contractTotal - signed) < 1,
+     "وخطّة الدفع — وهي ما يراه العميل في بوابته — تساوي العقد بالضبط");
+
+  /*  وهذا هو موضع العطل بعينه: الحيّ يخالف العقد. نُبقيه في الاختبار
+      لا لنصحّحه، بل لنُظهر الفارق الذي كان يُعرض على العميل.  */
+  const live = fin.phasePaymentPlan(c, st, calcByPhase(c, st)).contractTotal;
+  ok(live > signed * 1.3, "والحساب الحيّ كان يعطي رقمًا أكبر بكثير — هذا ما كان يُعرض");
+
+  /*  والإعدادات التي سرت وقت التوقيع هي التي تحكم، لا إعدادات اليوم  */
+  const st2 = { ...st, vatPct: 0.25, supervisionPct: 0.2 };
+  ok(Math.abs(effectiveByPhase(c, st2).grandTotal - signed) < 1,
+     "ورفع الضريبة بعد التوقيع لا يحرّك عقدًا موقّعًا");
+
+  /*  وقبل التعاقد: لا شيء يتغيّر — المقايسة المفتوحة تتبع الحيّ  */
+  const q = { ...newClient(), area: 180 };
+  ok(Math.abs(calcByPhase(q, st).grandTotal - effectiveByPhase(q, st).grandTotal) < 0.01,
+     "وقبل التعاقد: المقايسة المفتوحة كما كانت، بلا تجميد");
+  ok(effectiveByPhase(q, st).frozen === false, "ومعلَّمة أنها غير مجمّدة");
+
+  /*  ومجموع المراحل = الإجمالي: وإلّا ظهر فارقٌ بين الملخّص والتفصيل  */
+  const sum = phased.phases.reduce((a, p) => a + p.quote, 0);
+  ok(Math.abs(sum - phased.grandTotal) < 0.01, "ومجموع المراحل يساوي الإجمالي");
 }
 
 /* ══════════════════════════════════════════════════════════════════════
