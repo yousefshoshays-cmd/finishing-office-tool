@@ -19,11 +19,21 @@ function check(desc, cond) {
 }
 function section(t) { out.push(`\n── ${t} ──`); }
 
-/** يركّب مكوّنًا ويعيد نصه الظاهر، أو يرمي خطأ واضحًا لو انهار. */
+/*  يركّب مكوّنًا ويعيد نصه الظاهر، أو يعلن الانهيار.
+
+    وكان هنا عيبٌ من جنس ما نصلحه في هذه المرحلة: الانهيار يُلتقط
+    وسببه يُرمى. فيقول الاختبار «فشل» ولا يقول لماذا — وعلى خادم
+    البناء، حيث لا نملك تشغيل الشيفرة بأيدينا، يصير الفشل لغزًا.
+    الآن يُحتفظ بالسبب وبموضعه، ويُطبع في آخر التقرير.  */
+const crashes = [];
 function render(el) {
   try {
     return renderToStaticMarkup(el);
   } catch (e) {
+    crashes.push({
+      msg: String(e && e.message || e),
+      at: String(e && e.stack || "").split("\n").slice(1, 5).map(l => l.trim()).join("\n      "),
+    });
     return `__CRASH__ ${e.message}`;
   }
 }
@@ -444,4 +454,18 @@ section("باب فريق المكتب");
 console.log(out.join("\n"));
 console.log("\n" + "─".repeat(60));
 console.log(`نجح ${pass} · فشل ${fail}`);
+
+/*  أسباب الانهيارات — لا تُطبع إلا إن وقعت، فلا تُثقل تقريرًا نظيفًا. */
+if (crashes.length) {
+  console.log("\n" + "─".repeat(60));
+  console.log(`أسباب الانهيار (${crashes.length}):`);
+  const seen = new Set();
+  for (const c of crashes) {
+    if (seen.has(c.msg)) continue;
+    seen.add(c.msg);
+    console.log(`\n  ✗ ${c.msg}`);
+    if (c.at) console.log(`      ${c.at}`);
+  }
+}
+
 if (fail > 0) process.exit(1);
