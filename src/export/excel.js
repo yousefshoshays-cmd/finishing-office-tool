@@ -18,7 +18,7 @@ const saveAs = async (...a) => {
   return fn(...a);
 };
 import { ITEMS, SPECS, fmt, DEFAULT_SETTINGS } from "../domain/catalogue.js";
-import { resolveItem, calcClient, calcByPhase } from "../domain/pricing.js";
+import { resolveItem, calcClient, calcByPhase, effectiveByPhase} from "../domain/pricing.js";
 import { phasePaymentPlan, phaseBudget, plannedVsActual, contractorLedger, itemActualCost } from "../domain/finance.js";
 import { catalogueWithCustom, costAnalysis, DEFAULT_PRICEBOOK } from "../domain/pricebook.js";
 import { COST_KINDS, KIND_LABEL, KIND_SHORT } from "../domain/costing.js";
@@ -286,7 +286,7 @@ function sheetVariance(wb, client, byPhase) {
 /* بناء الملف منفصل عن حفظه — حتى يمكن اختبار محتواه بلا متصفح */
 export async function buildBOQWorkbook(client, settings, opts = {}) {
   const calc = calcClient(client, settings);
-  const byPhase = calcByPhase(client, settings);
+  const byPhase = effectiveByPhase(client, settings);
   const plan = phasePaymentPlan(client, settings, byPhase);
 
   const wb = new (await ExcelJSLib()).Workbook();

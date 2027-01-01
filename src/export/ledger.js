@@ -9,7 +9,7 @@ const ExcelJSLib = async () => {
 };
 import { saveAs } from "file-saver";
 import { contractValue, phasePaymentPlan, variationTotal } from "../domain/finance.js";
-import { calcByPhase } from "../domain/pricing.js";
+import { calcByPhase, effectiveByPhase} from "../domain/pricing.js";
 import { fmt, DEFAULT_SETTINGS } from "../domain/catalogue.js";
 
 /* ════════════════════════════════════════════════════════════════
@@ -21,7 +21,7 @@ import { fmt, DEFAULT_SETTINGS } from "../domain/catalogue.js";
    اختبار في test/smoke.mjs يثبت تطابق الرقمين ويمنع افتراقهما ثانيةً.
    ════════════════════════════════════════════════════════════════ */
 export function clientLedgerFigures(client, settings = DEFAULT_SETTINGS) {
-  const plan = phasePaymentPlan(client, settings, calcByPhase(client, settings));
+  const plan = phasePaymentPlan(client, settings, effectiveByPhase(client, settings));
   const cv = contractValue(client);
   return {
     /* قيمة التعاقد = قيمة المراحل + نسبة الربح + أوامر التغيير المعتمدة */

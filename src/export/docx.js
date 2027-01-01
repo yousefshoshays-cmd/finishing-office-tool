@@ -3,7 +3,7 @@ import { saveAs } from "file-saver";
 import { fmt, SPECS } from "../domain/catalogue.js";
 import { LEVELS, SCOPES } from "../ui/tokens.js";
 import { phasePaymentPlan } from "../domain/finance.js";
-import { calcByPhase } from "../domain/pricing.js";
+import { calcByPhase, effectiveByPhase} from "../domain/pricing.js";
 
 
 export function rtlP(opts) { return new Paragraph({ bidirectional: true, alignment: AlignmentType.RIGHT, ...opts }); }
@@ -62,7 +62,7 @@ export function generateContractDocx(client, calc, settings = {}) {
   /* جدول الدفعات يُبنى من المراحل الخمس لا من نسب ثابتة: العقد الموقّع
      يجب أن يطابق حرفيًا ما يتابعه المكتب داخل الأداة، وإلا صار للمشروع
      جدولان — واحد في الورق وواحد في النظام. */
-  const plan = phasePaymentPlan(client, settings, calcByPhase(client, settings));
+  const plan = phasePaymentPlan(client, settings, effectiveByPhase(client, settings));
 
   children.push(docH1("ثانياً: قيمة العقد"));
   children.push(docBody(`قيمة الأعمال وفقاً للمقايسة التفصيلية شاملة الضريبة: ${fmt(plan.quoteTotal)} جنيهاً مصرياً.`));
