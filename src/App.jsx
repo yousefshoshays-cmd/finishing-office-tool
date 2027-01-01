@@ -40,6 +40,8 @@ import {
   rateContractor, directory, bookTotals, searchRows,
 } from "./domain/contractorBook.js";
 import { TEMPLATES, clientFromTemplate, isTemplate } from "./domain/templates.js";
+import { STYLES, styleById, styleFit, choiceLabel, suggestedLevel } from "./domain/styles.js";
+import StylePlate from "./ui/StylePlate.jsx";
 import { photosAvailable, uploadPhoto, listPhotos, deletePhoto, signedUrls, humanSize, PHOTO_BUCKET, bucketStatus,
          uploadGalleryPhoto, deleteGalleryPhoto, galleryPublicUrl } from "./data/photos.js";
 import { ROLES, ASSIGNABLE_ROLES, PERMISSIONS, can, roleLabel } from "./domain/permissions.js";
@@ -3499,6 +3501,10 @@ function ClientDetail({ client, settings, priceBook, contractorBook, allClients,
 
           {innerTab === "pricing" && (
             <>
+          {/*  الطراز قبل المستوى: العميل يختار «كيف يبدو»، والمكتب يترجمه
+               إلى «كم يكلّف». ووضعُهما متجاورين يُظهر الفجوة إن وُجدت.  */}
+          <StyleRow client={client} onChange={onChange} />
+
           <div className="sheet p-4">
             <div className="mb-3 text-sm font-bold text-navy">{t("مستوى التشطيب لكل نطاق عمل")}</div>
             <div className="flex flex-col gap-3">
@@ -4405,6 +4411,86 @@ function CrashPanel() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ──────────────────── طراز التصميم في الأداة ────────────────────
+   العميل يختاره من بوابته، والمكتب يراه هنا — ويملك تغييره إن اتُّفق
+   على غيره في اجتماع. والمهم ليس العرض بل التنبيه: «اختار كلاسيك
+   والمقايسة اقتصادي» إنذارٌ مبكّر لفجوة توقّعات، وهي أكثر ما يُفسد
+   التسليم، وأرخص ما يُعالَج قبل التوقيع. */
+function StyleRow({ client, onChange }) {
+  const [open, setOpen] = useState(false);
+  useLang();
+  const choice = client.designChoice || null;
+  const chosen = choice ? styleById(choice.styleId) : null;
+
+  /*  مستوى «الغالب» للمقارنة: أكثر مستوى تكرارًا بين النطاقات المشمولة.
+      لا متوسط حسابي — المستويات أسماء لا أرقام، ومتوسطها لا معنى له.  */
+  const level = (() => {
+    const counts = {};
+    for (const sc of SCOPES) {
+      if (!client.scopeIncluded?.[sc]) continue;
+      const lv = client.scopeLevel?.[sc];
+      if (lv) counts[lv] = (counts[lv] || 0) + 1;
+    }
+    return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || "";
+  })();
+  const fit = chosen ? styleFit(chosen.id, level) : { ok: true, note: "" };
+
+  const pick = (id) => {
+    onChange({ designChoice: { styleId: id, note: "", by: "office", at: new Date().toISOString() } });
+    setOpen(false);
+  };
+
+  return (
+    <div className="sheet mb-3 p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm font-bold text-navy">{t("طراز التصميم")}</div>
+        <button onClick={() => setOpen(v => !v)} className="btn text-xs">
+          {open ? t("إغلاق") : chosen ? t("تغيير الطراز") : t("اختيار طراز")}
+        </button>
+      </div>
+
+      {chosen ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <div style={{ width: 132, border: `1px solid ${BORDER}`, flexShrink: 0 }}>
+            <StylePlate style={chosen} height={82} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="text-sm font-semibold">{t(chosen.name)}</div>
+            <div className="text-xs" style={{ color: MUTED, marginTop: 2 }}>
+              {choice.by === "client" ? choiceLabel(choice) : t("اختاره المكتب")}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="text-xs leading-6" style={{ color: MUTED }}>
+          {t("لم يختر العميل طرازًا بعد. يظهر له في بوابته، أو اخترْه أنت هنا إن اتُّفق عليه في اجتماع.")}
+        </div>
+      )}
+
+      {!fit.ok && (
+        <div className="mt-3 p-3 text-xs leading-6"
+             style={{ border: `1px solid ${DANGER}`, color: DANGER }}>
+          ⚠️ {t(fit.note)}
+        </div>
+      )}
+
+      {open && (
+        <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(128px, 1fr))" }}>
+          {STYLES.map(st => (
+            <button key={st.id} onClick={() => pick(st.id)} type="button"
+                    style={{ padding: 0, background: "#FFFFFF", cursor: "pointer", textAlign: "start",
+                             fontFamily: "inherit", width: "100%",
+                             border: `1px solid ${chosen && chosen.id === st.id ? INK : BORDER}` }}>
+              <StylePlate style={st} height={76} />
+              <span style={{ display: "block", padding: "6px 8px", fontSize: 12 }}>{t(st.name)}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
