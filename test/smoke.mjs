@@ -17,6 +17,8 @@ import * as RS from "../src/domain/resources.js";
 import { backupCheck, BACKUP_MESSAGE, backupDone, readBackupFile, RESTORE_MESSAGE, restoreOutcome } from "../src/domain/backup.js";
 import * as Q from "../src/domain/queue.js";
 import * as ST from "../src/domain/styles.js";
+import * as PW from "../src/domain/password.js";
+import { routeOf } from "../src/data/entry.js";
 import { LEVELS } from "../src/ui/tokens.js";
 import { seedLibrary, seedRecipes, SEED_RECIPES } from "../src/domain/resourceSeed.js";
 
@@ -1182,6 +1184,73 @@ console.log("\n── دفتر المقاولين ──");
   try { ST.makeChoice("خرابيط"); } catch { bad = true; }
   ok(bad, "وطراز غير معروف يُرفض عند الباب");
   ok(ST.choiceLabel(null) === "", "ولا اختيار = لا عبارة");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   قاعدة كلمة السر — كانت بلا اختبار واحد
+   ----------------------------------------------------------------------
+   ظهرت في مراجعة البنية: ملفٌ يحرس حسابات العملاء والمقاولين، ويُفحص
+   في ثلاثة مواضع (شاشتان وخادم)، ولا يستورده أيّ اختبار. وهذه أسوأ
+   حالة: منطقٌ أمنيّ خالص، سهل الاختبار، ولم يُختبر.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── قاعدة كلمة السر ──");
+  const c = PW.passwordCheck;
+
+  ok(c("old123456", "newpass123", "newpass123").ok, "تغيير سليم يُقبل");
+  ok(c("", "newpass123", "newpass123").code === "noOld", "بلا الكلمة الحالية = رفض");
+  ok(c("old123456", "short", "short").code === "short", `أقصر من ${PW.MIN_PASSWORD} = رفض`);
+  ok(c("old123456", "newpass123", "newpass124").code === "mismatch", "تأكيد مختلف = رفض");
+
+  /*  هذه بالذات: الخادم يشذّب قبل المقارنة، فلو قارنت الشاشة بلا تشذيب
+      لقَبِلت ما يرفضه الخادم — زرٌّ يعمل ثم رسالة رفض بعده.  */
+  ok(c("old123456", "old123456", "old123456").code === "same", "نفس الكلمة = رفض");
+  ok(c("old123456", " old123456 ", " old123456 ").code === "same",
+     "ونفسها بمسافات حولها = رفض أيضًا — كما يراها الخادم");
+
+  /*  المسافات لا تُعَدّ طولًا: ثماني مسافات ليست كلمة سر  */
+  ok(c("old123456", "        ", "        ").code === "short",
+     "ثماني مسافات ليست كلمة سر");
+  ok(c("old123456", "   abc   ", "   abc   ").code === "short",
+     "والمسافات حول كلمة قصيرة لا تُطوّلها");
+
+  ok(c(null, null, null).code === "noOld", "قيم غائبة تُرفض ولا تنهار");
+
+  /*  متى يظهر التنبيه؟ لا نصرخ في وجه من لم يكتب بعد  */
+  ok(!PW.showShort(""), "حقل فارغ: لا تنبيه");
+  ok(PW.showShort("abc"), "بعد الكتابة: ينبّه على القِصَر");
+  ok(!PW.showMismatch("abcdefgh", ""), "تأكيد فارغ: لا تنبيه");
+  ok(PW.showMismatch("abcdefgh", "abcdefgi"), "وبعد كتابته: ينبّه على الاختلاف");
+  ok(!PW.showMismatch("abcdefgh", "abcdefgh"), "وتطابقهما لا يُنبّه");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   الموزّع — أيّ شيفرة تصل لمن يفتح الرابط
+   ----------------------------------------------------------------------
+   ظهر في المراجعة أنه بلا اختبار كذلك. وخطؤه لا يُرى كخطأ: يفتح
+   العميل رابطه فيجد أداة المكتب، أو يفتح المكتب رابطه فيجد بوابة —
+   لا انهيار ولا رسالة، فيبدو الأمر عطلًا في الحساب لا في المسار.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── أبواب الدخول ──");
+  const at = (q) => { global.window = { location: { search: q } }; return routeOf(); };
+
+  ok(at("?portal=client") === "client", "رابط العميل يفتح بوابة العميل");
+  ok(at("?portal=c") === "client", "والاختصار مثله");
+  ok(at("?portal=contractor") === "contractor", "ورابط المقاول بوابته");
+  ok(at("?portal=k") === "contractor", "واختصاره مثله");
+  ok(at("?portal=") === "client", "وportal بلا قيمة = العميل لا المكتب");
+  ok(at("?app=1") === "office", "?app يفتح أداة المكتب");
+  ok(at("?office=1") === "office", "و?office مثله");
+  ok(at("?site=1") === "site", "?site يفتح شاشة الموقع");
+  ok(at("?preview=1") === "preview", "?preview يفتح المعاينة");
+  ok(at("") === "landing", "وبلا معامل: الصفحة الافتتاحية");
+
+  /*  الأهم أمنيًّا: معامل غريب لا يفتح الأداة  */
+  ok(at("?x=1&y=2") === "landing", "معامل مجهول لا يفتح أداة المكتب");
+  ok(at("?portal=office") === "client", "وportal=office يبقى بوابة عميل لا أداة");
+
+  delete global.window;
 }
 
 console.log(`\n${"─".repeat(44)}\nنجح ${pass} · فشل ${fail}`);
