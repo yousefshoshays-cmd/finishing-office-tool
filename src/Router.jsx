@@ -17,6 +17,7 @@ import { recordCrash, watchGlobalErrors } from "./data/crashlog.js";
 const Portal        = React.lazy(() => import("./ui/Portal.jsx"));
 const Landing       = React.lazy(() => import("./ui/Landing.jsx"));
 const PortalPreview = React.lazy(() => import("./ui/PortalPreview.jsx"));
+const Site          = React.lazy(() => import("./ui/Site.jsx"));
 const Office        = React.lazy(() => import("./App.jsx"));
 
 /*  حاجز أخطاء مستقل: لو استوردنا حاجز App.jsx لعاد الملف كله معه،
@@ -50,6 +51,7 @@ export default function Router() {
   const route = routeOf();
   const Screen =
     route === "client" || route === "contractor" ? Portal :
+    route === "site" ? Site :
     route === "preview" ? PortalPreview :
     route === "landing" ? Landing : Office;
 

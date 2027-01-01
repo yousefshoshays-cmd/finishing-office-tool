@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo, useCallback , useRef} from "react"
 import {
   Users, LayoutDashboard, Settings, Plus, Trash2, Download,
   Phone, MapPin, Ruler, ChevronLeft, Save, X, AlertCircle, Loader2,
-  FileSpreadsheet, ExternalLink, FileText, PartyPopper, UploadCloud, ShieldCheck, Wifi, ChevronDown, CreditCard, Mail } from "lucide-react";
+  FileSpreadsheet, ExternalLink, FileText, PartyPopper, UploadCloud, ShieldCheck, Wifi, ChevronDown, CreditCard, Mail,
+  Smartphone, Copy, Check } from "lucide-react";
 
 import {
   getCloudConfig, setCloudConfig, isCloudMode, isSimpleMode, getSupabase, withTimeout,
@@ -38,7 +39,7 @@ import {
   TRADES, EMPTY_BOOK, ckey, newContractorRecord, upsertContractor, removeContractor,
   rateContractor, directory, bookTotals, searchRows,
 } from "./domain/contractorBook.js";
-import { TEMPLATES, clientFromTemplate } from "./domain/templates.js";
+import { TEMPLATES, clientFromTemplate, isTemplate } from "./domain/templates.js";
 import { photosAvailable, uploadPhoto, listPhotos, deletePhoto, signedUrls, humanSize, PHOTO_BUCKET, bucketStatus,
          uploadGalleryPhoto, deleteGalleryPhoto, galleryPublicUrl } from "./data/photos.js";
 import { ROLES, ASSIGNABLE_ROLES, PERMISSIONS, can, roleLabel } from "./domain/permissions.js";
@@ -796,7 +797,11 @@ function AppInner() {
 
   // القالب اختياري: بدونه عميل فارغ، ومعه مقايسة كاملة جاهزة للتعديل
   const addClient = async (template = null) => {
-    const c = template ? clientFromTemplate(template) : newClient();
+    /*  حزام أمان فوق الإصلاح: ما ليس قالبًا لا يُعامل كقالب.
+        الجذر أُصلح في موضع الزرّ، وهذا يمنع أن يعيده توصيلٌ خاطئ
+        في المستقبل — فالعطل نفسه وقع في زرّ واحد من ثلاثة.  */
+    const tpl = isTemplate(template) ? template : null;
+    const c = tpl ? clientFromTemplate(tpl) : newClient();
     if (currentMember && currentMember.role === "engineer") {
       c.engineer = currentMember.name;
       c.engineerId = currentMember.id;
@@ -805,7 +810,7 @@ function AppInner() {
     await saveClient(c);
     setSelectedId(c.id);
     setTab("clients"); setSection("clients");
-    showToast(template ? `${t("عميل جديد من قالب")} "${t(template.name)}"` : t("تمت إضافة عميل جديد"));
+    showToast(tpl ? `${t("عميل جديد من قالب")} "${t(tpl.name)}"` : t("تمت إضافة عميل جديد"));
   };
 
   const performDeleteClient = async (id) => {
@@ -1256,7 +1261,14 @@ export function Dashboard({ stats, money, onAdd, clients, settings, onOpenClient
       <SectionHead eyebrow={t("المكتب")}
                    title={t("أين مالك اليوم")}
                    subtitle={officeLine(settings)}>
-        <button onClick={onAdd} className="btn btn-primary shrink-0">
+        {/*  () => onAdd() لا onAdd.
+
+             React يُمرّر حدث الضغطة كأول وسيط. و addClient وسيطه الأول
+             «قالب»، فكان الحدث يصل مكان القالب — فيُقرأ tpl.levels من
+             كائن حدثٍ لا يملكه، فينهار الزرّ ولا يُنشأ عميل.
+
+             وهو أظهر زرّ في الأداة: لوحة المتابعة أول ما يُفتح كل صباح.  */}
+        <button onClick={() => onAdd()} className="btn btn-primary shrink-0">
           <Plus size={15} /> {t("عميل جديد")}
         </button>
       </SectionHead>
@@ -4397,6 +4409,47 @@ function CrashPanel() {
   );
 }
 
+/* ──────────────────── شاشة الموقع على الهاتف ────────────────────
+   نصف يومك في موقع، والأداة مبنيّة لمن يجلس إلى مكتب. هذه الشاشة
+   ثلاثة أزرار لا أكثر — صورة · مصروف · زيارة — تعمل بلا إنترنت،
+   وتُثبَّت على الشاشة الرئيسية كأنها تطبيق بلا متجر ولا تنزيل. */
+function SiteScreenCard() {
+  const [copied, setCopied] = useState(false);
+  useLang();
+  const url = (typeof window !== "undefined")
+    ? `${window.location.origin}${window.location.pathname}?site=1` : "?site=1";
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); setCopied(true); } catch { /* متصفّح قديم */ }
+  };
+
+  return (
+    <div className="mt-4 rounded-xl p-4" style={{ backgroundColor: "#FFFFFF", border: `1px solid ${BORDER}` }}>
+      <div className="mb-1 flex items-center gap-2 text-sm font-bold text-navy">
+        <Smartphone size={16} /> {t("شاشة الموقع — على هاتفك")}
+      </div>
+      <p className="mb-3 text-xs leading-6 text-muted">
+        {t("افتح هذا الرابط من هاتفك وأنت في الموقع: صورة، مصروف، زيارة — ثلاثة أزرار لا أكثر. تعمل بلا إنترنت، وما تسجّله يُرفع وحده حين تعود الشبكة. ومن قائمة المتصفّح اختر «إضافة إلى الشاشة الرئيسية» فتصير أيقونة كأنها تطبيق.")}
+      </p>
+      <div className="num mb-3 break-all rounded-lg px-3 py-2 text-xs"
+           style={{ backgroundColor: "#F6F5F3", border: `1px solid ${BORDER}`, direction: "ltr", textAlign: "left" }}>
+        {url}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={copy}
+                className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold text-white bg-navy">
+          {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? t("نُسخ") : t("نسخ الرابط")}
+        </button>
+        <a href="?site=1" target="_blank" rel="noopener"
+           className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold"
+           style={{ border: `1px solid ${INK}`, color: INK }}>
+          <ExternalLink size={15} /> {t("فتحها الآن")}
+        </a>
+      </div>
+    </div>
+  );
+}
+
 /* ──────────────────── كلمة سر حساب المكتب ────────────────────
    الحساب على Supabase Auth، وتغيير كلمته من هناك يمرّ ببريد إلكتروني.
    ذلك يعمل، لكنه يخرجك من الأداة إلى صندوق بريد ثم إلى صفحة أخرى —
@@ -4878,6 +4931,12 @@ alter publication supabase_realtime add table profiles;`;
           <Save size={15} /> {t("حفظ الإعدادات")}
         </button>
       </div>
+
+      {/*  شاشة الموقع — لا أحد يجد رابطًا لا يُعرض له.
+
+           القيمة كلّها في أن تُفتح من الهاتف وأنت واقف في الشقّة، فلو
+           بقي الرابط سرًّا في شريط العنوان لم تُستعمل مرّة.  */}
+      <SiteScreenCard />
 
       <div className="mt-4 rounded-xl p-4" style={{ backgroundColor: "#FFFFFF", border: `1px solid ${BORDER}` }}>
         <div className="mb-1 flex items-center gap-2 text-sm font-bold text-navy">
