@@ -15,6 +15,7 @@ import * as led from "../src/export/ledger.js";
 import * as ct from "../src/domain/costing.js";
 import * as RS from "../src/domain/resources.js";
 import { backupCheck, BACKUP_MESSAGE, backupDone, readBackupFile, RESTORE_MESSAGE, restoreOutcome } from "../src/domain/backup.js";
+import * as Q from "../src/domain/queue.js";
 import { seedLibrary, seedRecipes, SEED_RECIPES } from "../src/domain/resourceSeed.js";
 
 let pass = 0, fail = 0;
@@ -1016,6 +1017,118 @@ console.log("\n── دفتر المقاولين ──");
   ok(ok2, "وبعدها يُحسب بلا انهيار");
 
   ok(fixed.name === "مشروع قديم" && fixed.area === 150, "ولم تُمسّ بياناته");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   طابور الانتظار — ما يُسجَّل في الموقع لا يضيع
+   ----------------------------------------------------------------------
+   الشقّة تحت التشطيب بلا تغطية غالبًا. فالتسجيل ينجح على الجهاز دائمًا،
+   والرفع يأتي وحده. وما يراه المهندس عدد صريح لا وعد صامت.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── طابور الانتظار ──");
+
+  let q = [];
+  q = Q.enqueue(q, Q.makeItem("expense", "c1", { amount: 3000 }));
+  q = Q.enqueue(q, Q.makeItem("photo",   "c1", { name: "a.jpg" }));
+  q = Q.enqueue(q, Q.makeItem("photo",   "c1", { name: "b.jpg" }));
+
+  ok(q.length === 3, "ثلاثة بنود في الطابور");
+  ok(new Set(q.map(i => i.id)).size === 3, "ولكل بند معرّف مختلف");
+  ok(Q.counts(q).pending === 3, "كلّها منتظرة");
+  ok(Q.counts(q).photos === 2 && Q.counts(q).expenses === 1, "ويُعدّ كل نوع وحده");
+
+  /*  نوع مجهول أو بلا مشروع يُرفض عند الباب لا بعد حين  */
+  let threw = false;
+  try { Q.makeItem("خرابيط", "c1", {}); } catch { threw = true; }
+  ok(threw, "نوع غير معروف يُرفض");
+  threw = false;
+  try { Q.makeItem("photo", "", {}); } catch { threw = true; }
+  ok(threw, "بند بلا مشروع يُرفض");
+
+  /*  العربية الصحيحة: لا «3 صورة»  */
+  ok(Q.arabicCount(1, "صورة", "صورتان", "صور", "صورة") === "صورة", "واحد: صورة");
+  ok(Q.arabicCount(2, "صورة", "صورتان", "صور", "صورة") === "صورتان", "اثنان: صورتان");
+  ok(Q.arabicCount(3, "صورة", "صورتان", "صور", "صورة") === "3 صور", "ثلاثة: صور");
+  ok(Q.arabicCount(15, "صورة", "صورتان", "صور", "صورة") === "15 صورة", "خمسة عشر: صورة");
+  ok(Q.queueLabel(q).includes("بانتظار الشبكة"), "العبارة تقول إنها تنتظر الشبكة");
+  ok(Q.queueLabel([]) === "", "طابور فارغ = لا عبارة إطلاقًا");
+
+  /*  نجاح كامل: يفرغ الطابور  */
+  let r = await Q.flush(q, async () => true);
+  ok(r.sent === 3 && r.queue.length === 0, "نجاح كامل يُفرغ الطابور");
+
+  /*  فشل كامل: لا يضيع شيء — وهذا بيت القصيد  */
+  r = await Q.flush(q, async () => false);
+  ok(r.queue.length === 3 && r.failed === 3, "فشل الشبكة لا يُضيع بندًا واحدًا");
+  ok(r.queue.every(i => i.tries === 1), "ويُسجَّل أنه حوول مرة");
+
+  /*  والمُرسِل الذي ينفجر يُعامل كفشل لا كانهيار  */
+  r = await Q.flush(q, async () => { throw new Error("الشبكة مقطوعة"); });
+  ok(r.queue.length === 3, "مُرسِل ينفجر = فشل لا انهيار");
+  ok(r.queue[0].lastError.includes("الشبكة مقطوعة"), "ويُحفظ سبب الفشل");
+
+  /*  نجاح جزئي: يمضي الناجح ويبقى الفاشل  */
+  r = await Q.flush(q, async (i) => i.kind !== "photo");
+  ok(r.sent === 1 && r.queue.length === 2, "ينجح المصروف وتبقى الصورتان");
+  ok(r.queue.every(i => i.kind === "photo"), "والباقي هو الصور فعلًا");
+
+  /*  التعثّر: لا نحاول إلى الأبد  */
+  let s = [Q.makeItem("photo", "c1", {})];
+  for (let i = 0; i < Q.MAX_TRIES + 3; i++) s = (await Q.flush(s, async () => false)).queue;
+  ok(s.length === 1, "البند العالق يبقى محفوظًا لا يُحذف");
+  ok(s[0].tries === Q.MAX_TRIES, `ويتوقّف عند ${Q.MAX_TRIES} محاولات لا يزيد`);
+  ok(Q.counts(s).pending === 0 && Q.counts(s).stuck === 1, "ويخرج من عدّاد «بانتظار الشبكة»");
+  ok(Q.queueLabel(s).includes("متعثّر"), "ويُقال إنه متعثّر يحتاج مراجعة");
+
+  /*  الإنجليزية تُبنى بقواعدها لا بترجمة كلمة كلمة  */
+  const two = [Q.makeItem("photo","c1",{}), Q.makeItem("photo","c1",{})];
+  ok(Q.queueLabelEn(two) === "2 photos waiting for the network", "الإنجليزية: 2 photos");
+  ok(Q.queueLabelEn([Q.makeItem("photo","c1",{})]) === "1 photo waiting for the network",
+     "ومفردها photo لا photos");
+  ok(Q.queueLabel(two) === "صورتان بانتظار الشبكة", "والعربية: صورتان لا «2 صورة»");
+  ok(Q.queueLabelEn([]) === "", "وفارغ = لا عبارة في اللغتين");
+
+  /*  الترتيب: ما سُجّل أولًا يصل أولًا  */
+  const order = [];
+  await Q.flush(q, async (i) => { order.push(i.payload.amount ?? i.payload.name); return true; });
+  ok(order.join(",") === "3000,a.jpg,b.jpg", "يُرسَل بترتيب التسجيل لا بترتيب عشوائي");
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   «عميل جديد» — حدث الضغطة ليس قالبًا
+   ----------------------------------------------------------------------
+   كان الزرّ موصولًا onClick={onAdd}. و React يُمرّر حدث الضغطة كأول
+   وسيط، و addClient وسيطه الأول «قالب» — فوصل الحدث مكان القالب، فقُرئ
+   tpl.levels من كائن لا يملكه، فانهار الزرّ بصمت ولم يُنشأ عميل.
+   وهو أظهر زرّ في الأداة: لوحة المتابعة أول ما يُفتح كل صباح.
+   ════════════════════════════════════════════════════════════════════ */
+{
+  console.log("\n── القالب وحدث الضغطة ──");
+
+  ok(tpl.isTemplate(tpl.TEMPLATES[0]), "القالب الحقيقي يُعرَف قالبًا");
+  ok(tpl.TEMPLATES.every(t => tpl.isTemplate(t)), "وكل القوالب المعرَّفة صالحة");
+
+  /*  ما يشبه حدث الضغطة — وهذا ما كان يصل فعلًا  */
+  const clickEvent = { type: "click", target: {}, currentTarget: {}, bubbles: true,
+                       nativeEvent: {}, preventDefault() {}, stopPropagation() {} };
+  ok(!tpl.isTemplate(clickEvent), "حدث الضغطة لا يُعَدّ قالبًا — هذا هو الحارس");
+
+  ok(!tpl.isTemplate(null), "لا شيء ليس قالبًا");
+  ok(!tpl.isTemplate({}), "كائن فارغ ليس قالبًا");
+  ok(!tpl.isTemplate({ levels: {} }), "قالب بلا exclude مرفوض");
+  ok(!tpl.isTemplate({ exclude: [] }), "وقالب بلا levels مرفوض");
+
+  /*  والدالة ترفض صراحةً بدل أن تنهار بخطأ غامض  */
+  let threw = false, msg = "";
+  try { tpl.clientFromTemplate(clickEvent); } catch (e) { threw = true; msg = e.message; }
+  ok(threw, "clientFromTemplate ترفض ما ليس قالبًا");
+  ok(!/undefined|reading/.test(msg), `وبرسالة مفهومة لا غامضة: «${msg}»`);
+
+  /*  وبقالب صحيح تعمل كما ينبغي  */
+  const made = tpl.clientFromTemplate(tpl.TEMPLATES[0]);
+  ok(made.scopeLevel && Object.keys(made.scopeLevel).length > 0, "وبقالب صحيح تُنتج مشروعًا كاملًا");
+  ok(made.templateId === tpl.TEMPLATES[0].id, "ويحمل معرّف قالبه");
 }
 
 console.log(`\n${"─".repeat(44)}\nنجح ${pass} · فشل ${fail}`);
