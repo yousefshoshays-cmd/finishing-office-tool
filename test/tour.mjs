@@ -14,8 +14,24 @@
    ══════════════════════════════════════════════════════════════════════ */
 
 import { spawn } from "node:child_process";
-import pw from "/opt/npm-tools/node_modules/playwright/index.js";
-const { chromium } = pw;
+
+/*  المتصفّح قد لا يكون موجودًا — وهذا ليس فشلًا.
+
+    خادم البناء لا متصفّح عليه، والجولة جزء من test:all. فلو رمت هنا
+    لأسقطت البناء كلّه بسبب أداةٍ غائبة لا بسبب عطلٍ في الأداة —
+    وهذا بالضبط ما فعلتْه أوّل مرّة رُفعت فيها.
+
+    فالآن: إن وُجد متصفّح جالت، وإلّا أعلنت التخطّي وخرجت بنجاح.
+    والمحلّي هو موضعها: هناك تُكتَب الشيفرة وهناك تُكتشف الانهيارات.  */
+let chromium = null;
+for (const where of ["/opt/npm-tools/node_modules/playwright/index.js", "playwright"]) {
+  try { chromium = (await import(where)).default.chromium; break; } catch { /* نجرّب التالي */ }
+}
+if (!chromium) {
+  console.log("⏭  الجولة تحتاج متصفّحًا (playwright) — غير موجود هنا، فتُخطّى.");
+  console.log("    وهي تعمل على جهاز التطوير، حيث تُكتشف الانهيارات قبل الرفع.");
+  process.exit(0);
+}
 
 const PORT = 8137;
 let pass = 0, fail = 0;
