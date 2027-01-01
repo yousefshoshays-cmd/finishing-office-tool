@@ -51,7 +51,20 @@ export const TEMPLATES = [
   },
 ];
 
+/*  هل هذا قالب فعلًا؟
+
+    وُضعت بعد عطل حقيقي: زرّ «عميل جديد» كان موصولًا هكذا —
+    onClick={onAdd} — فيمرّر React حدث الضغطة كأول وسيط، ويصل مكان
+    القالب. فيُقرأ tpl.levels من كائن حدث لا يملكه، وينهار الزرّ بصمت
+    ولا يُنشأ عميل. والسؤال الذي يمنع هذا يُسأل مرّة في موضع واحد.  */
+export function isTemplate(t) {
+  return !!t && typeof t === "object"
+      && t.levels && typeof t.levels === "object"
+      && Array.isArray(t.exclude);
+}
+
 export function clientFromTemplate(tpl) {
+  if (!isTemplate(tpl)) throw new Error("ليس قالبًا صالحًا");
   const c = newClient();
   c.area = tpl.area;
   c.templateId = tpl.id;
