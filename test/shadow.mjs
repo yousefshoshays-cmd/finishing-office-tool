@@ -34,10 +34,16 @@ for (const file of walk("src")) {
     const body = src.slice(i, end);
     for (const pn of params) {
       const d = new RegExp("(?:^|[;{}\\n]|\\s)(?:const|let)\\s+" + pn + "\\s*=", "m");
-      if (d.test(body)) {
-        const line = src.slice(0, i + body.search(d)).split("\n").length;
-        hits.push(`${file}:${line}  المعامل «${pn}» يحجبه تعريف محلي بنفس الاسم`);
-      }
+      const at = body.search(d);
+      if (at === -1) continue;
+      /*  شرطٌ أُضيف بعد إنذارٍ كاذب: عدّ الأقواس قد يتجاوز نهاية الدالة
+          (قوسٌ غير متوازن في نصٍّ أو JSX)، فيلتقط الحارس تعريفًا في
+          الدالة التي تليها ويُسمّيه حجبًا. فإن ظهر تعريف دالّةٍ أخرى
+          قبل التعريف المشبوه، فنحن خارج هذه الدالة أصلًا.  */
+      const before = body.slice(0, at);
+      if (/\n(?:export\s+)?(?:function|class)\s+\w/.test(before)) continue;
+      const line = src.slice(0, i + at).split("\n").length;
+      hits.push(`${file}:${line}  المعامل «${pn}» يحجبه تعريف محلي بنفس الاسم`);
     }
   }
 }
